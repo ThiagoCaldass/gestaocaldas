@@ -5443,9 +5443,9 @@ function setAlunosTab(tab) {
                          renderPersonalContent(md,'presencial');
   reapplyAllSorts();
   // Update tab buttons
-  document.querySelectorAll('#alunos-tabs-bar .tab').forEach((t,i)=>{
-    const tabs=['visao','todos','calistenia','online','presencial'];
-    t.classList.toggle('active', tabs[i]===tab);
+  // marca pela aba que o botão abre (não pela posição, que muda quando entra aba nova)
+  document.querySelectorAll('#alunos-tabs-bar .tab').forEach(t=>{
+    t.classList.toggle('active', (t.getAttribute('onclick')||'').includes(`'${tab}'`));
   });
 }
 
