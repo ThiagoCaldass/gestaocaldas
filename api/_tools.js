@@ -2,6 +2,8 @@
  * Gestor Caldas — Ferramentas compartilhadas (WhatsApp + Telegram)
  */
 
+import '../lib/cobranca.js';
+
 // ── Utilitários ───────────────────────────────────────────────────────────────
 
 export function uid() {
@@ -302,8 +304,10 @@ export function runTool(name, input, md) {
       ];
       return `❌ Aluno "${input.nome_parcial}" não encontrado.\nAlunos: ${todos.join(', ')}`;
     }
-    item.pago = true;
-    return `✅ *${item.nome}* (${found_tipo}) marcado como pago ✓`;
+    if (item.pago) return `ℹ️ *${item.nome}* (${found_tipo}) já estava pago`;
+    globalThis.Cob.pagar(item, found_tipo, { data: hojeBR(), conta: item.contaPadrao || 'pessoal', mes: monthKey() });
+    const prox = found_tipo !== 'calistenia' && item.proxCobranca ? ` · próxima cobrança ${globalThis.Cob.ddmm(item.proxCobranca)}` : '';
+    return `✅ *${item.nome}* (${found_tipo}) marcado como pago ✓${prox}`;
   }
 
   if (name === 'registrar_presenca') {

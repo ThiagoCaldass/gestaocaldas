@@ -6,6 +6,9 @@
 
 import { fetchData, loadUndo, saveUndo, hojeBR, monthKey, uid, emptyMonth } from './_tools.js';
 import { salvarMes, ErroEscrita } from './_escrita.js';
+import '../lib/cobranca.js';
+
+const Cob = globalThis.Cob;
 
 const U = () => process.env.SUPABASE_URL, K = () => process.env.SUPABASE_KEY;
 const sem = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -35,8 +38,9 @@ const alunosDe = md => [
   ...(md.personal?.online || []).map(a => ({ a, tipo: 'online' })),
   ...(md.personal?.presencial || []).map(a => ({ a, tipo: 'presencial' })),
 ];
-function acharAlunoFin(md, nome) {
-  const lista = alunosDe(md).map(x => ({ ...x, nome: x.a.nome, valor: x.a.valorFinal ?? x.a.valor }));
+const valorDe = (a, tipo) => tipo === 'calistenia' ? (a.valorFinal ?? a.valorBase ?? 0) : (a.valor || 0);
+export function acharAlunoFin(md, nome, modalidade) {
+  const lista = alunosDe(md).filter(x => !modalidade || x.tipo === modalidade).map(x => ({ ...x, nome: x.a.nome, valor: x.a.valorFinal ?? x.a.valor }));
   const x = achar(lista, nome, 'aluno');
   return x;
 }
@@ -79,9 +83,22 @@ export function aplicarFin(acao, md, args, hoje) {
       return `${it.nome} (${brl(it.valor)}) marcado como ${v ? (gasto ? 'pago' : 'recebido') : 'pendente'}`;
     }
     case 'fin_aluno_pago': {
-      const { a, tipo } = acharAlunoFin(md, args.nome);
-      a.pago = args.pago !== false;
-      return `${a.nome} (${tipo}) marcado como ${a.pago ? 'pago' : 'não pago'}`;
+      const { a, tipo } = acharAlunoFin(md, args.nome, args.modalidade);
+      if (args.pago === false) {
+        if (!a.pago) throw new ErroEscrita(`${a.nome} (${tipo}) já está como não pago`);
+        Cob.despagar(a);
+        return `${a.nome} (${tipo}) voltou para não pago`;
+      }
+      if (a.pago) throw new ErroEscrita(`${a.nome} (${tipo}) já está pago neste mês${a.pagoEm ? ` (em ${a.pagoEm})` : ''}`);
+      if (Cob.semCobranca(a)) throw new ErroEscrita(`${a.nome} (${tipo}) é ${Cob.planoDe(a)}: sem cobrança`);
+      const data = args.data || hoje;
+      if (!Cob.ok(data)) throw new ErroEscrita('"data" deve ser YYYY-MM-DD');
+      const conta = args.conta || a.contaPadrao || 'pessoal';
+      if (!['pessoal', 'emp'].includes(conta)) throw new ErroEscrita('"conta" deve ser pessoal ou emp');
+      const valor = args.valor != null ? valorOk(args.valor) : null;
+      Cob.pagar(a, tipo, { data, conta, valor, mes: args.mes || hoje.slice(0, 7) });
+      if (!a.contaPadrao) a.contaPadrao = conta;
+      return `${a.nome} (${tipo}) pago em ${data}, ${brl(valorDe(a, tipo))}, conta ${conta === 'emp' ? 'empresarial' : 'pessoal'}${Cob.ok(a.proxCobranca) && tipo !== 'calistenia' ? `; próxima cobrança ${a.proxCobranca}` : ''}`;
     }
     case 'fin_presenca': {
       const a = achar(md.personal?.presencial || [], args.nome, 'aluno presencial');
@@ -95,10 +112,11 @@ export function aplicarFin(acao, md, args, hoje) {
     case 'fin_novo_aluno': {
       const valor = valorOk(args.valor), tipo = args.tipo;
       if (!['calistenia', 'online', 'presencial'].includes(tipo)) throw new ErroEscrita('"tipo" deve ser calistenia, online ou presencial');
-      if (alunosDe(md).some(x => sem(x.a.nome) === sem(args.nome))) throw new ErroEscrita(`Já existe aluno "${args.nome}" neste mês`);
+      if (alunosDe(md).some(x => x.tipo === tipo && sem(x.a.nome) === sem(args.nome))) throw new ErroEscrita(`Já existe aluno "${args.nome}" (${tipo}) neste mês`);
       md.personal = md.personal || { online: [], presencial: [] };
       md.calistenia = md.calistenia || [];
-      const base = { id: uid(), nome: args.nome, valor, pago: false, pausado: false };
+      const outro = alunosDe(md).find(x => sem(x.a.nome) === sem(args.nome) && x.a.pessoaId);
+      const base = { id: uid(), pessoaId: outro?.a.pessoaId || uid(), nome: args.nome, valor, pago: false, pausado: false };
       if (tipo === 'calistenia') md.calistenia.push({ ...base, valorBase: valor, valorFinal: valor, familiaId: null, familiaDesconto: 0 });
       else if (tipo === 'online') md.personal.online.push({ ...base, diaAcerto: '', attTreino: '', obs: '', valorAula: 0 });
       else md.personal.presencial.push({ ...base, diaAcerto: '', attTreino: '', obs: '', valorAula: 0, aulasDatas: [] });
@@ -180,8 +198,8 @@ export const FIN_TOOLS = [
     inputSchema: P({ nome: nome('Nome do gasto'), pago: { type: 'boolean', description: 'padrão true' }, mes }, ['nome']) },
   { name: 'fin_marcar_ganho_recebido', title: 'Marcar ganho como recebido', description: 'Marca um ganho existente (pelo nome) como recebido ou pendente.',
     inputSchema: P({ nome: nome('Nome do ganho'), recebido: { type: 'boolean', description: 'padrão true' }, mes }, ['nome']) },
-  { name: 'fin_aluno_pago', title: 'Marcar aluno como pago', description: 'Marca a mensalidade do aluno (calistenia, online ou presencial) como paga ou não paga no mês.',
-    inputSchema: P({ nome: nome('Nome do aluno'), pago: { type: 'boolean', description: 'padrão true' }, mes }, ['nome']) },
+  { name: 'fin_aluno_pago', title: 'Dar baixa no pagamento do aluno', description: 'Dá baixa na mensalidade do aluno (calistenia, online ou presencial) com data, conta e valor: marca pago e avança a próxima cobrança um ciclo do plano (mensal 1 mês, trimestral 3...). pago=false desfaz a baixa do mês. Se o aluno tem mais de uma modalidade (ex.: Janaina online e presencial), passe "modalidade".',
+    inputSchema: P({ nome: nome('Nome do aluno'), pago: { type: 'boolean', description: 'padrão true; false desfaz a baixa' }, data: nome('Data do pagamento YYYY-MM-DD (padrão hoje)'), conta: { type: 'string', enum: ['pessoal', 'emp'], description: 'Conta onde caiu (padrão: a conta padrão do aluno, senão pessoal)' }, valor: { type: 'number', description: 'Valor pago, se diferente do previsto' }, modalidade: { type: 'string', enum: ['calistenia', 'online', 'presencial'] }, mes }, ['nome']) },
   { name: 'fin_presenca', title: 'Registrar presença', description: 'Registra uma aula de aluno presencial (padrão: hoje).',
     inputSchema: P({ nome: nome('Nome do aluno presencial'), data: nome('YYYY-MM-DD (padrão hoje)'), mes }, ['nome']) },
   { name: 'fin_novo_aluno', title: 'Novo aluno', description: 'Cria aluno no mês (calistenia, online ou presencial). Telefone, dia de acerto e datas de treino ficam para preencher.',

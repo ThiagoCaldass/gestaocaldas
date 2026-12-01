@@ -5,6 +5,9 @@
 
 import { vencimentos } from './_treinos.js';
 import { abertos, visao } from './_pedidos.js';
+import '../lib/cobranca.js';
+
+const Cob = globalThis.Cob;
 
 const so = d => String(d || '').replace(/\D/g, '');
 const sem = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -32,14 +35,18 @@ export function qualidadeDados(md) {
   return alertas;
 }
 
-/** Pagamentos do mês ainda em aberto (aluno ativo, pago = false). */
-export function pagamentosAbertos(md) {
+/** Pagamentos do mês ainda em aberto (fora quem está pausado, dentro do plano, parceria ou cortesia). */
+export function pagamentosAbertos(md, hoje = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10)) {
+  const ctx = { hoje, mes: hoje.slice(0, 7) };
   const lista = [
     ...(md.personal?.online || []).map(a => ({ a, mod: 'online' })),
     ...(md.personal?.presencial || []).map(a => ({ a, mod: 'presencial' })),
     ...(md.calistenia || []).map(a => ({ a, mod: 'calistenia' })),
-  ].filter(({ a }) => a?.nome && !a.pausado && a.pago === false);
-  return lista.map(({ a, mod }) => ({ aluno: a.nome, modalidade: mod, valor: a.valorFinal ?? a.valor ?? null, dia_acerto: a.diaAcerto || null }));
+  ].filter(({ a, mod }) => a?.nome && Cob.pendente(a, mod, ctx));
+  return lista.map(({ a, mod }) => {
+    const st = Cob.status(a, mod, ctx);
+    return { aluno: a.nome, modalidade: mod, valor: a.valorFinal ?? a.valor ?? null, vencimento: st?.prox || null, situacao: st?.txt || null };
+  });
 }
 
 export function pendencias(md, { hoje, respostas = null, dias = 7, pedidos = [] }) {
@@ -56,7 +63,7 @@ export function pendencias(md, { hoje, respostas = null, dias = 7, pedidos = [] 
     alteracoes_pedidas: abertos(pedidos || []).map(p => { const x = visao(p, hoje); return { id: x.id, aluno: x.aluno, resumo: x.resumo, tipo: x.tipo, urgencia: x.urgencia, dias_esperando: x.dias_esperando }; }),
     sem_data: v.sem_data,
     treinos_pausados: v.treino_pausado,
-    pagamentos_em_aberto: pagamentosAbertos(md),
+    pagamentos_em_aberto: pagamentosAbertos(md, hoje),
     qualidade_dos_dados: qualidadeDados(md),
     ...(pedidos === null ? { aviso_pedidos: 'Não consegui ler os pedidos de treino' } : {}),
     ...(respostas === null ? { aviso: 'Planilhas de formulário indisponíveis: "montar_treino" e "registrar_no_gestor" podem estar incompletos' } : {}),

@@ -696,6 +696,7 @@
   </div>
 </div>
 
+<script src="/lib/cobranca.js"></script>
 <script>
 // ==================== SUPABASE CONFIG ====================
 const SUPABASE_URL = 'https://cfotefweqhiabkstdppj.supabase.co';
@@ -1110,10 +1111,11 @@ window.updateAlunosBadge = function() {
   if (!badge) return;
   const md = getMonthData();
   const caliCalc = calcValoresCali(md.calistenia || []);
+  const ctx = _cobCtx();
   const n = [
-    ...caliCalc.filter(a => !a.pago && !a.pausado),
-    ...(md.personal?.online || []).filter(a => !a.pago && !a.pausado),
-    ...(md.personal?.presencial || []).filter(a => !a.pago && !a.pausado),
+    ...caliCalc.filter(a => ['atrasado','vence'].includes(Cob.status(a, 'calistenia', ctx)?.k)),
+    ...(md.personal?.online || []).filter(a => ['atrasado','vence'].includes(Cob.status(a, 'online', ctx)?.k)),
+    ...(md.personal?.presencial || []).filter(a => ['atrasado','vence'].includes(Cob.status(a, 'presencial', ctx)?.k)),
   ].length;
   if (n > 0) { badge.textContent = n; badge.style.display = 'inline-flex'; }
   else { badge.style.display = 'none'; }
@@ -1282,17 +1284,17 @@ function seedNewMonth(md, k) {
   // 3. Copy alunos (reset pago, aulasDatas — mantém nome, valor, configurações)
   if (prev.calistenia?.length) {
     md.calistenia = prev.calistenia.map(a => ({
-      ...a, id: uid(), pago: false
+      ...Cob.linhaMesNovo(a, 'calistenia', k), id: uid()
     }));
   }
   if (prev.personal?.online?.length) {
     md.personal.online = prev.personal.online.map(a => ({
-      ...a, id: uid(), pago: false, aulasDatas: []
+      ...Cob.linhaMesNovo(a, 'online', k), id: uid(), aulasDatas: []
     }));
   }
   if (prev.personal?.presencial?.length) {
     md.personal.presencial = prev.personal.presencial.map(a => ({
-      ...a, id: uid(), pago: false, aulasDatas: a.aulasDatas || []
+      ...Cob.linhaMesNovo(a, 'presencial', k), id: uid(), aulasDatas: a.aulasDatas || []
     }));
   }
   if (prev.tattoo?.length) {
@@ -2084,9 +2086,9 @@ function abrirCobranca(id) {
   if (guardReadOnly()) return;
   const a = _centralAlunos(getMonthData()).find(x => x.id === id);
   if (!a?._tel) { alert('Esse aluno está sem telefone.'); return; }
-  const dia = _ctDiasPgto(a.diaAcerto);
-  const quando = dia === null ? '' : dia < 0 ? `, que venceu ${a.diaAcerto.toLowerCase()}` : dia === 0 ? ', que vence hoje' : `, que vence ${a.diaAcerto.toLowerCase()}`;
-  const texto = `Oi {primeiro_nome}, tudo bem? Passando pra lembrar do pagamento da mensalidade de ${fmt(a._valor)}${quando}. Qualquer dúvida me chama! 💪`;
+  const st = cobStatus(a, a._tipo);
+  const quando = !st?.prox ? '' : st.k === 'atrasado' ? `, que venceu dia ${Cob.ddmm(st.prox)}` : st.dias === 0 ? ', que vence hoje' : `, que vence dia ${Cob.ddmm(st.prox)}`;
+  const texto = `Oi {primeiro_nome}, tudo bem? Passando pra lembrar do pagamento da mensalidade de ${fmt(st?.valor || a._valor)}${quando}. Qualquer dúvida me chama! 💪`;
   openModal(`<div class="modal-handle"></div>
     <div class="modal-title">COBRAR PELO WHATSAPP</div>
     <div style="font-size:13px;color:var(--text2);margin-bottom:10px">${_ctTipoBadge(a._tipo)} ${_ctEsc(a.nome)} · ${_telFormatar(a._tel)}</div>
@@ -2228,13 +2230,12 @@ function renderCentral(md) {
   })), '✓ Nenhum treino pedindo ação');
 
   // ── Pagamentos de alunos (Gestor) ──
-  const pgtos = ativos.filter(a => !a.pago)
-    .map(a => ({ a, dias: _ctDiasPgto(a.diaAcerto) }))
+  const pgtos = ativos.filter(a => Cob.pendente(a, _cobT(a._tipo), _cobCtx()))
+    .map(a => { const st = cobStatus(a, a._tipo); return { a, st, dias: st?.prox ? (st.k === 'atrasado' ? -st.dias : st.dias) : null }; })
     .sort((x, y) => (x.dias ?? 99) - (y.dias ?? 99));
   const totPend = pgtos.reduce((s, { a }) => s + (a._valor || 0), 0);
-  const secPgto = _ctSecao('pgto', pgtos.map(({ a, dias }) => {
-    const sub = dias === null ? (a.diaAcerto ? _ctEsc(a.diaAcerto) : 'Sem dia combinado')
-      : dias < 0 ? `Atrasado ${-dias}d (${_ctEsc(a.diaAcerto)})` : dias === 0 ? 'Vence hoje' : `Vence em ${dias}d (${_ctEsc(a.diaAcerto)})`;
+  const secPgto = _ctSecao('pgto', pgtos.map(({ a, st, dias }) => {
+    const sub = _ctEsc(st?.txt || 'Sem dia combinado');
     const cor = dias !== null && dias < 0 ? 'var(--red)' : dias !== null && dias <= 3 ? 'var(--accent2)' : '';
     // só pede ação se está atrasado, vence em até 3 dias ou não tem dia combinado
     return { chave: `pgto:${mk}:${a.id}`, nome: a.nome, dias, depois: dias !== null && dias > 3, linha: {
@@ -2298,7 +2299,7 @@ function renderCentral(md) {
     const treino = !stT ? '—' : `<span style="color:${stT.cor}" title="${_ctEsc(stT.txt)}">${stT.icone} ${stT.k === 'emdia' ? _ddmm(a.proxAtt) : _ctEsc(stT.txt.split(' — ')[0])}</span>`;
     return `<tr${a.pausado ? ' style="opacity:.45"' : ''}>
       <td>${_ctTipoBadge(a._tipo)} ${_ctEsc(a.nome)}${a.pausado ? ' <span class="badge badge-gray">pausado</span>' : ''}</td>
-      <td>${a.pago ? '<span class="badge badge-green">pago</span>' : `<span class="badge badge-red">${fmt(a._valor)}</span>`}</td>
+      <td>${a.pago && a._valor > 0 ? '<span class="badge badge-green">pago</span>' : Cob.pendente(a, _cobT(a._tipo), _cobCtx()) ? `<span class="badge badge-red">${fmt(a._valor)}</span>` : cobCelula(a, a._tipo)}</td>
       <td>${treino}</td>
       <td style="text-align:right;white-space:nowrap">${_ctBtnLink('💬', _ctLinkWhats(a._tel), a._tel ? 'Abrir conversa' : '')}${a._tel ? '' : '<span style="font-size:11px;color:var(--text3)" title="Cadastre o telefone na aba Alunos">sem tel.</span>'}</td>
     </tr>`;
@@ -5372,6 +5373,7 @@ function renderAlunos(md) {
     <!-- ABAS -->
     <div class="tabs" id="alunos-tabs-bar" style="margin-bottom:16px">
       <button class="tab ${alunosTab==='visao'?'active':''}" onclick="setAlunosTab('visao')">📊 Visão geral</button>
+      <button class="tab ${alunosTab==='cobrancas'?'active':''}" onclick="setAlunosTab('cobrancas')">💰 Cobranças</button>
       <button class="tab ${alunosTab==='todos'?'active':''}" onclick="setAlunosTab('todos')">Todos (${md.calistenia.length+md.personal.online.length+md.personal.presencial.length})</button>
       <button class="tab ${alunosTab==='calistenia'?'active':''}" onclick="setAlunosTab('calistenia')">Calistenia (${md.calistenia.length})</button>
       <button class="tab ${alunosTab==='online'?'active':''}" onclick="setAlunosTab('online')">Online (${md.personal.online.length})</button>
@@ -5391,7 +5393,8 @@ function renderAlunos(md) {
 
     <!-- CONTEÚDO DA ABA -->
     <div id="alunosTabContent">
-      ${alunosTab==='todos'      ? renderTodosContent(md) :
+      ${alunosTab==='cobrancas'  ? renderCobrancasContent(md) :
+        alunosTab==='todos'      ? renderTodosContent(md) :
         alunosTab==='calistenia' ? renderCalisteniaContent(md) :
         alunosTab==='online'     ? renderPersonalContent(md,'online') :
         alunosTab==='visao'      ? renderVisaoGeral(md) :
@@ -5411,6 +5414,7 @@ window.buscarAluno = function(val) {
   if (!el) return;
   const md = getMonthData();
   el.innerHTML =
+    alunosTab==='cobrancas'  ? renderCobrancasContent(md) :
     alunosTab==='todos'      ? renderTodosContent(md) :
     alunosTab==='calistenia' ? renderCalisteniaContent(md) :
     alunosTab==='online'     ? renderPersonalContent(md,'online') :
@@ -5436,6 +5440,7 @@ function setAlunosTab(tab) {
   const md = getMonthData();
   const el = document.getElementById('alunosTabContent');
   if (el) el.innerHTML =
+    tab==='cobrancas'  ? renderCobrancasContent(md) :
     tab==='todos'      ? renderTodosContent(md) :
     tab==='calistenia' ? renderCalisteniaContent(md) :
     tab==='online'     ? renderPersonalContent(md,'online') :
@@ -5725,6 +5730,8 @@ function renderTodosContent(md) {
   const h0a = new Date(); h0a.setHours(0,0,0,0);
 
   function _pgUrgency(a) {
+    const st = cobStatus(a, a._tipo);
+    if (st) return st.k==='atrasado' ? 'vermelho' : st.k==='vence' && st.dias<=3 ? 'amarelo' : 'neutro';
     if (!a.diaAcerto) return 'neutro';
     const d = a.diaAcerto.trim();
     const mMatch = d.match(/^[Dd]ia\s*(\d{1,2})$/);
@@ -5743,9 +5750,9 @@ function renderTodosContent(md) {
     return 'neutro';
   }
 
-  // Pendentes de pagamento (não pago, não pausado) — ordenados por urgência
+  // Pendentes de pagamento (não pago, não pausado, fora de plano/parceria) — ordenados por urgência
   const pendAlunos = allStudents
-    .filter(a => !a.pago && !a.pausado)
+    .filter(a => Cob.pendente(a, _cobT(a._tipo), _cobCtx()))
     .sort((a,b) => {const o={vermelho:0,amarelo:1,neutro:2}; return o[_pgUrgency(a)]-o[_pgUrgency(b)];});
   const totPend = pendAlunos.reduce((s,a) => s + a._valor, 0);
 
@@ -5767,7 +5774,7 @@ function renderTodosContent(md) {
     return `<div style="display:flex;align-items:center;justify-content:space-between;padding:7px 14px;border-bottom:1px solid var(--border);font-size:12px;gap:8px">
       <div style="display:flex;align-items:center;gap:6px;min-width:0">${_tipoBadgeSm(a)}<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${a.nome}</span></div>
       <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
-        ${a.diaAcerto?`<span style="color:${cor};font-size:11px">${urgIcon}${a.diaAcerto}</span>`:''}
+        ${cobCelula(a, a._tipo)}
         <span class="mono" style="color:var(--red)">${fmt(a._valor)}</span>
         ${ro?'':`<button class="btn btn-ghost btn-sm" onclick="${toggleFn}" style="padding:2px 8px;font-size:11px;color:var(--green)" title="Marcar como pago">✓</button>`}
       </div>
@@ -5843,7 +5850,7 @@ function renderTodosContent(md) {
     // ── Urgência de pagamento (online/pres) ──
     const h0=new Date(); h0.setHours(0,0,0,0);
     let pgtoUrgency = null;
-    if (a._tipo!=='cali' && !a.pago && !a.pausado && a.diaAcerto) {
+    if (false) {
       const d = a.diaAcerto.trim();
       const mMatch = d.match(/^[Dd]ia\s*(\d{1,2})$/);
       if (mMatch) {
@@ -5872,10 +5879,8 @@ function renderTodosContent(md) {
 
     // Célula Renovação
     const renovCell = a._tipo==='cali'
-      ? `<td class="hide-mobile" style="${ro?'':'cursor:pointer'}" onclick="${ro?'':`editCellCali('${a.id}','Dia Pgto','${a.diaAcerto||''}')`}"><span style="font-size:12px;color:var(--text2)">${a.diaAcerto||'<span style="color:var(--text3)">—</span>'}</span></td>`
-      : `<td class="hide-mobile" style="${ro?'':'cursor:pointer'}" onclick="${ro?'':` editCellPersonal('${a.id}','Renovação','${a.diaAcerto||''}') `}">
-          <span style="${pgtoStyle}">${a.diaAcerto||`<span style="color:var(--text3)">—</span>`}</span>
-        </td>`;
+      ? `<td class="hide-mobile" style="${ro?'':'cursor:pointer'}" onclick="${ro?'':`editCellCali('${a.id}','Dia Pgto','${a.diaAcerto||''}')`}">${cobCelula(a,'cali')}</td>`
+      : `<td class="hide-mobile" style="${ro?'':'cursor:pointer'}" onclick="${ro?'':` editValorPersonal('${a.id}') `}">${cobCelula(a,a._tipo)}</td>`;
 
     // Célula Treino
     const treinoCell = a._tipo==='cali'
@@ -6128,7 +6133,7 @@ function renderCalisteniaContent(md) {
             ${isFam&&!a.pausado?`<span style="font-size:11px;color:var(--accent3)">-${a.familiaDesconto}%</span>`:''}
           </td>
           <td style="${ro?'':'cursor:pointer'}" onclick="${ro?'':`editCellCali('${a.id}','Dia Pgto','${a.diaAcerto||''}')`}" title="Alterar dia de pagamento">
-            <span style="font-size:12px;color:var(--text2)">${a.diaAcerto||'<span style="color:var(--text3)">—</span>'}</span>
+            ${cobCelula(a,'cali')}
           </td>
           <td class="hide-mobile" style="cursor:pointer" onclick="editCali('${a.id}')">
             <span class="badge ${isFam?'badge-blue':'badge-gray'}" style="font-size:10px">${isFam?'Fam.':'Indiv.'}</span>
@@ -6193,18 +6198,9 @@ function deleteSelectedPersonal(){
   md.personal.presencial=md.personal.presencial.filter(a=>!ids.includes(a.id));
   saveData();setAlunosTab(alunosTab);
 }
-function toggleCali(id){
-  if(guardReadOnly())return;
-  const md=getMonthData();
-  const a=md.calistenia.find(x=>x.id===id);
-  if(!a) return;
-  if(!a.pago){
-    perguntarContaPgto(conta=>{a.pago=true;a.tsPago=Date.now();a.contaPgto=conta;syncGanhosFromTables(md);saveData();setAlunosTab(alunosTab);});
-  } else {
-    a.pago=false;delete a.tsPago;delete a.contaPgto;syncGanhosFromTables(md);saveData();setAlunosTab(alunosTab);
-  }
-}
-function togglePausadoCali(id){if(guardReadOnly())return;const md=getMonthData();const a=md.calistenia.find(x=>x.id===id);if(a){a.pausado=!a.pausado;if(a.pausado)a.pago=false;}saveData();setAlunosTab(alunosTab);}
+// Pago e pausa: baixa com data e conta e pausa da cobrança — lib/cobranca-ui.js
+function toggleCali(id){ cobTogglePago(id); }
+function togglePausadoCali(id){ cobTogglePausa(id); }
 function removeCali(id){if(guardReadOnly())return;const md=getMonthData();const bk=JSON.parse(JSON.stringify(md.calistenia));const item=md.calistenia.find(x=>x.id===id);md.calistenia=md.calistenia.filter(x=>x.id!==id);saveData();setAlunosTab(alunosTab);showToast(`"${item?.nome||'Aluno'}" removido`,'warning',5000,'Desfazer',()=>{md.calistenia=bk;saveData();setAlunosTab(alunosTab);});}
 
 function openAddCali(){
@@ -6274,6 +6270,7 @@ function editCali(id){
     ${!isFam?`<div class="form-group"><label class="form-label">Valor Final Manual (R$)</label><input id="mF" type="number" value="${a.valorFinal||a.valorBase}"></div>`:''}
     <div class="form-group"><label class="form-label">Dia de pagamento</label><input id="mDiaCali" type="number" inputmode="numeric" min="1" max="31" placeholder="10" value="${diaNumCali(a.diaAcerto)||''}"></div>
     <div class="form-group"><label class="form-label">Status</label><select id="mS"><option value="0" ${!a.pago?'selected':''}>Pendente</option><option value="1" ${a.pago?'selected':''}>Pago</option></select></div>
+    ${cobCamposPlano(a, 'calistenia')}
 
     <hr style="border-color:var(--border);margin:14px 0">
     <div style="font-size:12px;color:var(--accent3);font-weight:500;margin-bottom:10px;text-transform:uppercase;letter-spacing:1px">
@@ -6314,6 +6311,7 @@ function saveEditCali(id, isFam){
   a.valorBase=parseFloat(document.getElementById('mB').value)||0;
   const diaCali=normDiaCali(document.getElementById('mDiaCali')?.value);
   if(diaCali) a.diaAcerto=diaCali;
+  cobSalvarCamposPlano(a, 'calistenia');
   const pagoAntes=a.pago;a.pago=document.getElementById('mS').value==='1';if(a.pago&&!pagoAntes)a.tsPago=Date.now();else if(!a.pago)delete a.tsPago;
   if(isFam){
     // Already in family — update desconto for all members
@@ -6432,8 +6430,9 @@ function renderPersonalContent(md, tab) {
         const aV=!_formAguard&&dpV!==null&&dpV<0, aP=!_formAguard&&dpV!==null&&dpV>=0&&dpV<=3, a7=!_formAguard&&dpV!==null&&dpV>3&&dpV<=7;
 
         // ── Payment urgency ──
-        let pgtoUrgency = null; // null | 'amarelo' | 'vermelho'
-        if (!a.pago && !a.pausado && a.diaAcerto) {
+        const _stCob = cobStatus(a, tab);
+        let pgtoUrgency = _stCob?.k==='atrasado' ? 'vermelho' : _stCob?.k==='vence' && _stCob.dias<=3 ? 'amarelo' : null; // null | 'amarelo' | 'vermelho'
+        if (false) {
           const d = a.diaAcerto.trim();
           // Mensal: "Dia XX"
           const mMatch = d.match(/^[Dd]ia\s*(\d{1,2})$/);
@@ -6466,7 +6465,7 @@ function renderPersonalContent(md, tab) {
         const rb=aV?'box-shadow:inset 0 0 0 2px var(--red);background:rgba(232,32,10,0.03)':aP?'box-shadow:inset 0 0 0 1px rgba(232,32,10,0.5)':a7?'box-shadow:inset 0 0 0 1px rgba(241,193,53,0.4)':'';
         const pts=a.nome.trim().split(' ');
         const nAbrev=pts.length<=1?a.nome:pts[0]+' '+(pts[pts.length-1].length>=3?pts[pts.length-1].slice(0,3)+'.':pts[pts.length-1]);
-        const plLabel=a.plano?(getPlanos().find(p=>p.id===a.plano)?.label||a.plano):'—';
+        const plLabel=cobPlanoLabel(a);
 
         // Dia pgto display with urgency
         const pgtoStyle = pgtoUrgency==='vermelho'
@@ -6482,14 +6481,14 @@ function renderPersonalContent(md, tab) {
             ${a.obs?`<div style="font-size:10px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">${a.obs.slice(0,50)}</div>`:''}
           </td>
           <td style="cursor:pointer" onclick="editCellPersonal('${a.id}','Valor','${a.valor}')">
-            <span class="mono">${a.pausado?'—':fmt(a.valor)}</span>
+            <span class="mono">${a.pausado?'—':(!a.valor&&['em_plano','parceria','cortesia'].includes(cobStatus(a,tab)?.k)?'<span style="color:var(--text3)">—</span>':fmt(a.valor))}</span>
           </td>
           <td class="hide-mobile" style="cursor:pointer" onclick="editValorPersonal('${a.id}')">
-            ${tab==='online'?`<span class="badge badge-gray">${plLabel}</span>`:(a.diaAcerto||'—')}
+            ${tab==='online'?`<span class="badge badge-gray">${plLabel}</span>`:cobCelula(a,'presencial')}
           </td>
           <td class="hide-mobile" style="cursor:pointer">
             ${tab==='online'?`<div style="display:flex;align-items:center;gap:4px">
-              <span style="${pgtoStyle}" onclick="editCellPersonal('${a.id}','Renovação','${a.diaAcerto||''}')">${a.diaAcerto||'<span style="color:var(--text3)">—</span>'}</span>
+              <span onclick="editValorPersonal('${a.id}')">${cobCelula(a,'online')}</span>
               ${waPhone&&pgtoUrgency?`<a href="https://wa.me/${waPhone}?text=${waMsg}" target="_blank" style="background:#25D366;color:#fff;border-radius:4px;padding:1px 5px;font-size:9px;text-decoration:none;font-weight:700;line-height:1.5;flex-shrink:0">WA</a>`:''}
             </div>`:a.tipoPres==='pacote'?(()=>{
               const usado=( a.aulasDatas||[]).length, total=a.pacoteAulas||0;
@@ -6955,14 +6954,10 @@ function editValorPersonal(id) {
   const isPacote = isPres && a.tipoPres === 'pacote';
   openModal(`<div class="modal-handle"></div><div class="modal-title">EDITAR — ${a.nome}</div>
     <div class="form-group">
-      <label class="form-label">${isPacote?'Valor do pacote (R$)':'Valor mensal (R$)'}</label>
+      <label class="form-label">${isPacote?'Valor do pacote (R$)':'Valor deste mês (R$)'}</label>
       <input id="mValEdit" type="number" inputmode="decimal" value="${a.valor||0}">
     </div>
-    ${!isPres ? '<div class="form-group"><label class="form-label">Plano</label><select id="mPlanoEdit">'+planoOpts+'</select></div>' : ''}
-    <div class="form-group">
-      <label class="form-label">${isPres?'Dia de pagamento':'Data de renovação'}</label>
-      <input id="mDiaEdit" placeholder="${isPres?'Ex: Dia 10':'Ex: 15/05'}" value="${a.diaAcerto||''}">
-    </div>
+    ${cobCamposPlano(a, isPres ? 'presencial' : 'online')}
     ${isPres && !isPacote ? `
     <div class="form-group">
       <label class="form-label">Tipo presencial</label>
@@ -7007,9 +7002,11 @@ function saveValorPersonal(id, isPres) {
   const md = getMonthData();
   const a = [...md.personal.online, ...md.personal.presencial].find(x=>x.id===id);
   if (!a) return;
-  a.valor = parseFloat(document.getElementById('mValEdit').value)||0;
-  a.diaAcerto = document.getElementById('mDiaEdit').value.trim();
-  if (!isPres) a.plano = document.getElementById('mPlanoEdit')?.value || a.plano;
+  const _valorDigitado = parseFloat(document.getElementById('mValEdit').value)||0;
+  const _valorAntes = a.valor;
+  cobSalvarCamposPlano(a, isPres ? 'presencial' : 'online');
+  // o valor deste mês digitado manda, a não ser que não tenha mudado (aí vale o cálculo do plano)
+  if (_valorDigitado !== (_valorAntes||0)) a.valor = _valorDigitado;
   const proxEditVal = document.getElementById('mProxEdit')?.value;
   if (proxEditVal) a.proxAtt = proxEditVal;
   if (isPres) {
@@ -7026,18 +7023,8 @@ function saveValorPersonal(id, isPres) {
   saveData(); closeModal(); setAlunosTab(alunosTab);
 }
 
-function togglePersonal(id){
-  if(guardReadOnly())return;
-  const md=getMonthData();
-  let a=[...md.personal.online,...md.personal.presencial].find(x=>x.id===id);
-  if(!a) return;
-  if(!a.pago){
-    perguntarContaPgto(conta=>{a.pago=true;a.tsPago=Date.now();a.contaPgto=conta;syncGanhosFromTables(md);saveData();setAlunosTab(alunosTab);});
-  } else {
-    a.pago=false;delete a.tsPago;delete a.contaPgto;syncGanhosFromTables(md);saveData();setAlunosTab(alunosTab);
-  }
-}
-function togglePausadoPersonal(id){if(guardReadOnly())return;const md=getMonthData();let a=[...md.personal.online,...md.personal.presencial].find(x=>x.id===id);if(a){a.pausado=!a.pausado;if(a.pausado)a.pago=false;}saveData();setAlunosTab(alunosTab);}
+function togglePersonal(id){ cobTogglePago(id); }
+function togglePausadoPersonal(id){ cobTogglePausa(id); }
 function removePersonal(id){if(guardReadOnly())return;const md=getMonthData();const bkO=JSON.parse(JSON.stringify(md.personal.online));const bkP=JSON.parse(JSON.stringify(md.personal.presencial));const item=[...md.personal.online,...md.personal.presencial].find(x=>x.id===id);md.personal.online=md.personal.online.filter(x=>x.id!==id);md.personal.presencial=md.personal.presencial.filter(x=>x.id!==id);saveData();setAlunosTab(alunosTab);showToast(`"${item?.nome||'Aluno'}" removido`,'warning',5000,'Desfazer',()=>{md.personal.online=bkO;md.personal.presencial=bkP;saveData();setAlunosTab(alunosTab);});}
 // ── Inline cell edit helpers ──
 function editCellPersonal(id, campo, labelAtual) {
@@ -7424,6 +7411,7 @@ function abrirFichaAluno(id, tipo) {
         <input id="fEmail" type="email" inputmode="email" value="${a.email||''}" placeholder="email@exemplo.com" oninput="atualizarFicha('${id}','${tipo}','email',this.value)">
       </div>
     </div>
+    ${cobFichaHtml(a, tipo)}
     <div class="form-group"><label class="form-label">Observações</label>
       <textarea id="fObs" rows="3" placeholder="Notas, objetivos, restrições..." style="width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;color:var(--text);font-family:'Barlow Condensed';font-size:14px;resize:vertical" oninput="atualizarFicha('${id}','${tipo}','obs',this.value)">${a.obs||''}</textarea>
     </div>
@@ -7431,6 +7419,7 @@ function abrirFichaAluno(id, tipo) {
       <button class="btn btn-ghost" onclick="closeModal()">Fechar</button>
       <button class="btn btn-primary" onclick="salvarFichaAluno('${id}','${tipo}')">Salvar</button>
     </div>`);
+  cobFichaCarregar(a);
 }
 
 function atualizarFicha(id, tipo, campo, valor) {
@@ -12459,8 +12448,7 @@ function aiExecuteTool(name, input) {
       if (item) found_tipo = 'presencial';
     }
     if (!item) return `✗ Aluno com "${input.nome_parcial}" não encontrado.`;
-    item.pago = true;
-    item.tsPago = Date.now();
+    if (!item.pago) Cob.pagar(item, found_tipo, { data: _cobHoje(), conta: item.contaPadrao || 'pessoal', mes: monthKey() });
     syncGanhosFromTables(md);
     saveData();
     return `✓ ${item.nome} (${found_tipo}) marcado como pago`;
@@ -12714,6 +12702,7 @@ document.addEventListener('keydown', e => {
 
 
 </script>
+<script src="/lib/cobranca-ui.js"></script>
 
 <!-- ASSISTENTE FLUTUANTE -->
 <button id="aiBtn" onclick="aiToggle()" title="Assistente TC">🤖</button>

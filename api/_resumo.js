@@ -2,6 +2,9 @@
  * Gestor Caldas — Resumo financeiro compacto de um mês (entrada do assistente financeiro)
  */
 
+import '../lib/cobranca.js';
+
+const Cob = globalThis.Cob;
 const CATS_ESPELHO = ['calistenia', 'personal', 'personal_online', 'personal_presencial'];
 
 const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
@@ -14,16 +17,23 @@ function diaBR(ts) {
   return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-function resumoAlunos(lista, valorDe) {
+function resumoAlunos(lista, valorDe, tipo, mes) {
   const ativos = (lista || []).filter(a => !a.pausado);
   const pagos = ativos.filter(a => a.pago);
+  const hoje = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+  const ctx = { hoje: mes && hoje.slice(0, 7) > mes ? Cob.fimMes(mes) : hoje, mes: mes || hoje.slice(0, 7) };
+  const st = a => Cob.status(a, tipo, ctx);
+  const emPlano = ativos.filter(a => st(a)?.k === 'em_plano');
+  const semCob = ativos.filter(a => Cob.semCobranca(a));
   return {
     ativos: ativos.length,
     pausados: (lista || []).length - ativos.length,
+    em_plano: emPlano.length || undefined,
+    parceria_ou_cortesia: semCob.length || undefined,
     previsto: soma(ativos, valorDe),
     recebido: soma(pagos, valorDe),
     recebido_conta_empresarial: soma(pagos.filter(a => a.contaPgto === 'emp'), valorDe),
-    pendentes: ativos.filter(a => !a.pago).map(a => ({ nome: a.nome, valor: r2(valorDe(a)), dia: a.diaAcerto || null })),
+    pendentes: ativos.filter(a => Cob.pendente(a, tipo, ctx)).map(a => ({ nome: a.nome, valor: r2(valorDe(a)), vencimento: st(a)?.prox || null, situacao: st(a)?.txt || null })),
   };
 }
 
@@ -51,7 +61,7 @@ export function saldoRealPessoal(md) {
 }
 
 /** Resumo detalhado (mês analisado) */
-export function resumoDetalhado(md) {
+export function resumoDetalhado(md, mes) {
   const b = md.balanco || { ganhos: [], gastos: [] };
   const ganhosOutros = (b.ganhos || []).filter(g => !CATS_ESPELHO.includes((g.categoria || 'avulso').toLowerCase()));
   const gastos = b.gastos || [];
@@ -59,9 +69,9 @@ export function resumoDetalhado(md) {
   const emp = md.contaEmp || { saidas: [], retiradas: [] };
   return {
     alunos: {
-      calistenia: resumoAlunos(md.calistenia, valorCali),
-      personal_online: resumoAlunos(md.personal?.online, valorPers),
-      personal_presencial: resumoAlunos(md.personal?.presencial, valorPers),
+      calistenia: resumoAlunos(md.calistenia, valorCali, 'calistenia', mes),
+      personal_online: resumoAlunos(md.personal?.online, valorPers, 'online', mes),
+      personal_presencial: resumoAlunos(md.personal?.presencial, valorPers, 'presencial', mes),
     },
     outros_ganhos: ganhosOutros.map(g => ({
       nome: g.nome, valor: r2(g.valor), tipo: g.categoria === 'retirada_emp' ? 'retirada da conta empresarial' : g.categoria === 'saldo_anterior' ? 'saldo que sobrou do mês anterior' : (g.categoria || 'avulso'),

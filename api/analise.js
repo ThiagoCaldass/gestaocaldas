@@ -71,7 +71,7 @@ export default async function handler(req, res) {
       mes_em_andamento: mes === mesAtual,
       dia_de_hoje: mes === mesAtual ? agoraBR.getUTCDate() : null,
       dias_no_mes: new Date(y, m, 0).getDate(),
-      detalhe: resumoDetalhado(md),
+      detalhe: resumoDetalhado(md, mes),
       meses_anteriores: Object.fromEntries(
         [[anteriores[0], ant1], [anteriores[1], ant2]].filter(([, d]) => d).map(([k, d]) => [k, resumoCurto(d)])
       ),

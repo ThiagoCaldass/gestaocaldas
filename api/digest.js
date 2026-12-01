@@ -7,7 +7,8 @@
  * GET /api/digest?format=json → retorna JSON estruturado (para iOS Shortcuts)
  */
 
-import { fetchData, monthKey } from './_tools.js';
+import { fetchData, monthKey, hojeBR } from './_tools.js';
+import { situacaoCobranca } from './_cobranca.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_KEY;
@@ -36,12 +37,6 @@ async function sendTelegram(text) {
 
 // ── Lógica principal ──────────────────────────────────────────────────────────
 
-function daysUntilAcerto(diaAcertoStr, todayNum) {
-  const m = (diaAcertoStr || '').match(/\d+/);
-  if (!m) return null;
-  return parseInt(m[0]) - todayNum;
-}
-
 // Pedidos de mudança no treino abertos há mais de 2 dias (vêm do webhook do WhatsApp)
 const semMd = t => String(t || '').replace(/[*_`\[\]]/g, '');
 export function pedidosAtrasados(pedidos, hojeISO) {
@@ -52,7 +47,7 @@ export function pedidosAtrasados(pedidos, hojeISO) {
     .sort((a, b) => b.dias - a.dias);
 }
 
-export function buildDigest(md, lembretes = [], pedidos = []) {
+export function buildDigest(md, lembretes = [], pedidos = [], opts = {}) {
   const today    = new Date();
   const todayS   = today.toISOString().split('T')[0];
   const in3S     = new Date(today.getTime() + 3 * 86400000).toISOString().split('T')[0];
@@ -65,35 +60,38 @@ export function buildDigest(md, lembretes = [], pedidos = []) {
   const lines = [`📋 *Afazeres do dia — ${dayLabel}*\n`];
   const tasks = [];
 
-  // ── 1. Alunos online e presencial com renovação em ≤3 dias (ou já vencida)
-  const onlinePend = (md.personal?.online || []).filter(a => {
-    if (a.pago || a.pausado) return false;
-    const diff = daysUntilAcerto(a.diaAcerto, todayNum);
-    return diff !== null && diff <= 3;
-  });
-  const presPend = (md.personal?.presencial || []).filter(a => {
-    if (a.pago || a.pausado) return false;
-    const diff = daysUntilAcerto(a.diaAcerto, todayNum);
-    return diff !== null && diff <= 3;
-  });
-  const totalPend = onlinePend.length + presPend.length;
-
-  if (totalPend > 0) {
-    lines.push(`👥 *Cobrar alunos (${totalPend})*`);
-    onlinePend.forEach(a => {
-      const diff = daysUntilAcerto(a.diaAcerto, todayNum);
-      const when = diff < 0 ? `venceu ${Math.abs(diff)}d atrás` : diff === 0 ? 'vence hoje' : `vence em ${diff}d`;
-      const v = money(a.valor);
-      lines.push(`  • ${a.nome} — ${v} _(${when})_`);
-      tasks.push({ title: `Cobrar ${a.nome}`, notes: `Online • ${v} • ${when}`, category: 'cobranca' });
-    });
-    presPend.forEach(a => {
-      const diff = daysUntilAcerto(a.diaAcerto, todayNum);
-      const when = diff < 0 ? `venceu ${Math.abs(diff)}d atrás` : diff === 0 ? 'vence hoje' : `vence em ${diff}d`;
-      const v = money(a.valor);
-      lines.push(`  • ${a.nome} — ${v} _(${when})_`);
-      tasks.push({ title: `Cobrar ${a.nome}`, notes: `Presencial • ${v} • ${when}`, category: 'cobranca' });
-    });
+  // ── 1. Cobranças: atrasados, vencendo em até 3 dias, em aberto no mês passado e pausas que terminaram
+  //    (regras do plano de cada aluno: quem está dentro do plano, parceria ou pausado não aparece)
+  const hoje = opts.hoje || hojeBR();
+  const cob = situacaoCobranca(md, { hoje, mes: opts.mes || hoje.slice(0, 7), dias: 3, mdAnterior: opts.mdAnterior || null });
+  const nomeMod = { calistenia: 'Cali', online: 'Online', presencial: 'Pres' };
+  if (cob.atrasados.length || cob.vencem.length) {
+    lines.push(`💰 *Cobrar alunos (${cob.atrasados.length + cob.vencem.length})*`);
+    for (const x of cob.atrasados) {
+      lines.push(`  • ${semMd(x.aluno)} — ${money(x.valor)} _(atrasado ${x.dias_atraso}d, venceu ${fmtDate(x.vencimento)})_`);
+      tasks.push({ title: `Cobrar ${x.aluno}`, notes: `${nomeMod[x.modalidade]} • ${money(x.valor)} • atrasado ${x.dias_atraso}d`, category: 'cobranca' });
+    }
+    for (const x of cob.vencem) {
+      const when = x.dias_para_vencer === 0 ? 'vence hoje' : x.dias_para_vencer === 1 ? 'vence amanhã' : `vence ${fmtDate(x.vencimento)}`;
+      lines.push(`  • ${semMd(x.aluno)} — ${money(x.valor)} _(${when})_`);
+      tasks.push({ title: `Cobrar ${x.aluno}`, notes: `${nomeMod[x.modalidade]} • ${money(x.valor)} • ${when}`, category: 'cobranca' });
+    }
+    lines.push('');
+  }
+  if (cob.em_aberto_mes_anterior.length) {
+    lines.push(`📌 *Em aberto no mês passado (${cob.em_aberto_mes_anterior.length})*`);
+    for (const x of cob.em_aberto_mes_anterior) {
+      lines.push(`  • ${semMd(x.aluno)} — ${money(x.valor)}`);
+      tasks.push({ title: `Conferir pagamento de ${x.aluno} (mês passado)`, notes: `${nomeMod[x.modalidade]} • ${money(x.valor)}`, category: 'cobranca' });
+    }
+    lines.push('');
+  }
+  if (cob.pausas_para_retomar.length) {
+    lines.push(`▶️ *Pausa terminou (${cob.pausas_para_retomar.length})*`);
+    for (const x of cob.pausas_para_retomar) {
+      lines.push(`  • ${semMd(x.aluno)} — volta prevista ${fmtDate(x.volta_prevista)}`);
+      tasks.push({ title: `Retomar ${x.aluno}?`, notes: `Pausa até ${fmtDate(x.volta_prevista)}`, category: 'cobranca' });
+    }
     lines.push('');
   }
 
@@ -157,18 +155,22 @@ export default async function handler(req, res) {
 
   try {
     const key = monthKey();
-    const [md, lembretes, pedidos] = await Promise.all([
+    const [ky, km] = key.split('-').map(Number);
+    const keyAnt = km === 1 ? `${ky - 1}-12` : `${ky}-${String(km - 1).padStart(2, '0')}`;
+    const [md, lembretes, pedidos, mdAnterior] = await Promise.all([
       fetchData(key, SUPABASE_URL, SUPABASE_KEY),
       fetchData('__lembretes__', SUPABASE_URL, SUPABASE_KEY),
       fetchData('__pedidos_treino__', SUPABASE_URL, SUPABASE_KEY).catch(() => []),
+      fetchData(keyAnt, SUPABASE_URL, SUPABASE_KEY).catch(() => null),
     ]);
+    const opts = { mes: key, mdAnterior };
 
     const lembs = Array.isArray(lembretes) ? lembretes : [];
 
     // Modo JSON: retorna tarefas estruturadas para iOS Shortcuts
     if (req.query?.format === 'json') {
       if (!md) return res.status(200).json({ tasks: [], hasItems: false });
-      const { tasks, hasItems, dayLabel } = buildDigest(md, lembs, pedidos);
+      const { tasks, hasItems, dayLabel } = buildDigest(md, lembs, pedidos, opts);
       return res.status(200).json({
         tasks,
         hasItems,
@@ -183,7 +185,7 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
 
-    const { message } = buildDigest(md, lembs, pedidos);
+    const { message } = buildDigest(md, lembs, pedidos, opts);
     await sendTelegram(message);
 
     return res.status(200).json({ ok: true });
