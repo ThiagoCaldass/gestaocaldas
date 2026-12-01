@@ -6594,6 +6594,7 @@ function renderRegistroAulas(list) {
             <div style="height:6px;border-radius:3px;background:${corBar};width:${Math.min(100,pct)}%;transition:width 0.3s"></div>
           </div>
           ${esgotado ? `<div style="margin-top:6px;font-size:11px;color:var(--red);font-weight:600">⚠ Pacote esgotado — hora de renovar!</div>` : ''}
+          ${!esgotado && _cobTxtEstimativa(a) ? `<div style="margin-top:6px;font-size:11px;color:var(--text2)">📅 ${_cobTxtEstimativa(a)}</div>` : ''}
         </div>
 
         ${valorAula > 0 ? `

@@ -36,6 +36,7 @@ function item(a, tipo, st) {
     vencimento: st?.prox || null,
     ...(st?.k === 'atrasado' ? { dias_atraso: st.dias } : st?.dias != null ? { dias_para_vencer: st.dias } : {}),
     situacao: st?.txt || null,
+    ...(st?.est ? { pacote: { aulas_restantes: st.est.restantes, de: st.est.total, acerto_estimado: st.est.fim } } : {}),
     telefone: a.telefone || null,
   };
 }
@@ -94,7 +95,8 @@ export async function executarCobranca(nome, args = {}, { hoje = hojeBR(), fetch
     return {
       aluno: a.nome, modalidade: tipo, telefone: a.telefone || null,
       plano: Cob.planoDe(a), valor_plano: r2(Cob.valorDoPlano(a, tipo)),
-      proxima_cobranca: Cob.ok(a.proxCobranca) ? a.proxCobranca : Cob.proxDe(a, key), situacao: st?.txt || null,
+      proxima_cobranca: st?.est ? st.est.fim : Cob.ok(a.proxCobranca) ? a.proxCobranca : Cob.proxDe(a, key), situacao: st?.txt || null,
+      ...(st?.est ? { pacote: { aulas_total: st.est.total, aulas_usadas: st.est.usadas, aulas_restantes: st.est.restantes, dias_por_aula: st.est.diasPorAula, ritmo_de: st.est.fonte === 'ritmo' ? 'aulas registradas' : st.est.fonte === 'cadastro' ? 'aulas por semana do cadastro' : null, ultima_aula: st.est.ultimaAula, acerto_estimado: st.est.fim, aulas_por_semana_cadastro: a.aulasPorSemana || null } } : {}),
       ultimo_pagamento: a.ultimoPagamento || null, conta_padrao: a.contaPadrao || null,
       pausa: a.pausado || a.pausaProxMes ? { desde: a.pausadoDesde || null, volta_prevista: a.pausadoAte || null, so_no_proximo_mes: !!a.pausaProxMes } : null,
       treino: tipo === 'calistenia' ? null : { ultima_atualizacao: a.attTreino || null, proxima_atualizacao: a.proxAtt || null, pausado: !!a.treinoPausado },

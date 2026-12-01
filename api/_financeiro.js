@@ -96,7 +96,9 @@ export function aplicarFin(acao, md, args, hoje) {
       const conta = args.conta || a.contaPadrao || 'pessoal';
       if (!['pessoal', 'emp'].includes(conta)) throw new ErroEscrita('"conta" deve ser pessoal ou emp');
       const valor = args.valor != null ? valorOk(args.valor) : null;
+      const eraPacote = Cob.ehPacote(a, tipo);
       Cob.pagar(a, tipo, { data, conta, valor, mes: args.mes || hoje.slice(0, 7) });
+      if (eraPacote) return `${a.nome} (presencial) pago em ${data}, ${brl(valorDe(a, tipo))}, conta ${conta === 'emp' ? 'empresarial' : 'pessoal'}; pacote novo começa (${a.pacoteAnterior?.aulas?.length || 0} aulas ficaram no pacote anterior)`;
       if (!a.contaPadrao) a.contaPadrao = conta;
       return `${a.nome} (${tipo}) pago em ${data}, ${brl(valorDe(a, tipo))}, conta ${conta === 'emp' ? 'empresarial' : 'pessoal'}${Cob.ok(a.proxCobranca) && tipo !== 'calistenia' ? `; próxima cobrança ${a.proxCobranca}` : ''}`;
     }
