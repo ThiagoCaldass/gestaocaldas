@@ -21,16 +21,13 @@ export function qualidadeDados(md) {
     ...(md.calistenia || []).map(a => ({ a, mod: 'calistenia' })),
   ].filter(({ a }) => a?.nome && !a.pausado);
   const alertas = [];
-  const primeiros = {};
+  const vistos = {};
   for (const { a, mod } of lista) {
     if (mod !== 'parceria' && !so(a.telefone)) alertas.push({ tipo: 'sem_telefone', aluno: a.nome, modalidade: mod });
     if (/\b(teste|test)\b/.test(sem(a.nome))) alertas.push({ tipo: 'possivel_registro_de_teste', aluno: a.nome, modalidade: mod });
-    const k = sem(a.nome).split(/\s+/)[0];
-    (primeiros[k] = primeiros[k] || []).push(a.nome);
-  }
-  for (const nomes of Object.values(primeiros)) {
-    const unicos = [...new Set(nomes)];
-    if (nomes.length > unicos.length) alertas.push({ tipo: 'nome_duplicado', alunos: unicos });
+    const k = `${mod}|${sem(a.nome)}`;
+    vistos[k] = (vistos[k] || 0) + 1;
+    if (vistos[k] === 2) alertas.push({ tipo: 'nome_duplicado', aluno: a.nome, modalidade: mod });
   }
   return alertas;
 }
@@ -63,6 +60,7 @@ export function pendencias(md, { hoje, respostas = null, dias = 7, pedidos = [] 
     alteracoes_pedidas: abertos(pedidos || []).map(p => { const x = visao(p, hoje); return { id: x.id, aluno: x.aluno, resumo: x.resumo, tipo: x.tipo, urgencia: x.urgencia, dias_esperando: x.dias_esperando }; }),
     sem_data: v.sem_data,
     treinos_pausados: v.treino_pausado,
+    prorrogados: v.alunos.filter(x => x.prorrogacoes).map(x => ({ aluno: x.nome, vezes: x.prorrogacoes, proxima_atualizacao: x.proxima_atualizacao, ultimo_motivo: x.ultima_prorrogacao.motivo, em: x.ultima_prorrogacao.em })),
     pagamentos_em_aberto: pagamentosAbertos(md, hoje),
     qualidade_dos_dados: qualidadeDados(md),
     ...(pedidos === null ? { aviso_pedidos: 'Não consegui ler os pedidos de treino' } : {}),
