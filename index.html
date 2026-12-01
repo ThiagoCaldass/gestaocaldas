@@ -3339,9 +3339,9 @@ function renderDashboard(md) {
   const pendentesG  = md.balanco.ganhos.filter(g=>!g.recebido && (g.valor||0) > 0);
   const pendentesGt = md.balanco.gastos.filter(g=>!g.pago);
   const vencidos    = alunosTreinoAlerta(md);
-  const alunosPend  = [...caliCalc.filter(a=>!a.pago&&!a.pausado).map(a=>({...a,tipo:'Cali'})),
-                       ...md.personal.online.filter(a=>!a.pago&&!a.pausado).map(a=>({...a,tipo:'Online'})),
-                       ...md.personal.presencial.filter(a=>!a.pago&&!a.pausado).map(a=>({...a,tipo:'Pres'}))];
+  const alunosPend  = [...caliCalc.filter(a=>!a.pago&&!a.pausado&&!cobCoberto(a,'calistenia')).map(a=>({...a,tipo:'Cali'})),
+                       ...md.personal.online.filter(a=>!a.pago&&!a.pausado&&!cobCoberto(a,'online')).map(a=>({...a,tipo:'Online'})),
+                       ...md.personal.presencial.filter(a=>!a.pago&&!a.pausado&&!cobCoberto(a,'presencial')).map(a=>({...a,tipo:'Pres'}))];
 
   // ── Progress helpers ──
   const pct = (v,t) => t>0 ? Math.min(100, Math.round(v/t*100)) : 0;
@@ -5678,7 +5678,7 @@ function renderTodosContent(md) {
   // ── Filtros ativos ─────────────────────────────────────────────────
   const _h0f = new Date(); _h0f.setHours(0,0,0,0);
   const FILTROS_DEF = {
-    'nao-pago':    { label:'🔴 Não pagos',        fn: a => !a.pago && !a.pausado },
+    'nao-pago':    { label:'🔴 Não pagos',        fn: a => !a.pago && !a.pausado && !cobCoberto(a, a._tipo) },
     'treino-venc': { label:'📋 Treino vencendo',   fn: a => treinoPrecisaAtencao(a) },
     'pausado':     { label:'⏸ Pausados',          fn: a => !!a.pausado },
     'cali':        { label:'Cali',                 fn: a => a._tipo==='cali' },
@@ -5899,6 +5899,8 @@ function renderTodosContent(md) {
           ? `<span class="badge badge-yellow" style="cursor:pointer" onclick="${toggleFn}" title="Reativar">Pause</span>`
           : a.pago
             ? `<span class="badge badge-green" style="cursor:pointer" onclick="${toggleFn}" title="Desmarcar pago">OK</span>`
+            : cobCoberto(a, a._tipo)
+            ? `<span style="cursor:pointer" onclick="${toggleFn}">${cobSeloCoberto(a, a._tipo)}</span>`
             : ro
               ? `<span class="badge badge-red">Pend</span>`
               : `<button onclick="${toggleFn}" style="background:rgba(34,197,94,0.12);border:1.5px solid rgba(34,197,94,0.5);border-radius:5px;color:#22c55e;font-size:11px;font-weight:700;padding:2px 7px;cursor:pointer;font-family:'Barlow Condensed';letter-spacing:0.3px;white-space:nowrap" title="Marcar como pago">✓ Pagar</button>`
@@ -6136,7 +6138,7 @@ function renderCalisteniaContent(md) {
           <td style="${ro?'':'cursor:pointer'}" onclick="${a.pausado?`togglePausadoCali('${a.id}')`:`toggleCali('${a.id}')`}">
             ${a.pausado
               ? `<span class="badge badge-yellow">Pause</span>`
-              : `<span class="badge ${a.pago?'badge-green':'badge-red'}">${a.pago?'OK':'Pend'}</span>`}
+              : !a.pago && cobCoberto(a,'calistenia') ? cobSeloCoberto(a,'calistenia') : `<span class="badge ${a.pago?'badge-green':'badge-red'}">${a.pago?'OK':'Pend'}</span>`}
           </td>
           <td><div style="display:flex;gap:2px">
             <button class="btn btn-ghost btn-sm" onclick="abrirFichaAluno('${a.id}','calistenia')" style="padding:3px 6px" title="Ficha">ℹ</button>
@@ -6503,7 +6505,7 @@ function renderPersonalContent(md, tab) {
           </td>
 `:''}
           <td style="${ro?'':'cursor:pointer'}" onclick="${a.pausado?`togglePausadoPersonal('${a.id}')`:`togglePersonal('${a.id}')`}">
-            ${a.pausado?`<span class="badge badge-yellow">Pause</span>`:`<span class="badge ${a.pago?'badge-green':'badge-red'}">${a.pago?'OK':'Pend'}</span>`}
+            ${a.pausado?`<span class="badge badge-yellow">Pause</span>`:!a.pago&&cobCoberto(a,tab)?cobSeloCoberto(a,tab):`<span class="badge ${a.pago?'badge-green':'badge-red'}">${a.pago?'OK':'Pend'}</span>`}
           </td>
           <td><div style="display:flex;gap:2px">
             <button class="btn btn-ghost btn-sm" onclick="abrirFichaAluno('${a.id}','${tab}')" style="padding:3px 6px" title="Ver ficha">ℹ</button>
@@ -10022,7 +10024,7 @@ window.abrirModalWhatsApp = function(preSelIds) {
   const todos   = waColetarTodosAlunos();
   const comTel  = todos.filter(a => (a.telefone||'').replace(/\D/g,'').length >= 10);
   const semTel  = todos.filter(a => (a.telefone||'').replace(/\D/g,'').length < 10);
-  const preSet  = new Set(preSelIds || todos.filter(a=>!a.pago&&!a.pausado).map(a=>a.id));
+  const preSet  = new Set(preSelIds || todos.filter(a=>!a.pago&&!a.pausado&&!cobCobertoId(a.id)).map(a=>a.id));
   const templates = waGetTemplates();
 
   const listaHtml = comTel.map(a => {
@@ -10180,7 +10182,7 @@ window.waSelectAll = function(val) {
 
 window.waSelectPendentes = function() {
   const todos = waColetarTodosAlunos();
-  const pendIds = new Set(todos.filter(a=>!a.pago&&!a.pausado).map(a => String(a.id)));
+  const pendIds = new Set(todos.filter(a=>!a.pago&&!a.pausado&&!cobCobertoId(a.id)).map(a => String(a.id)));
   document.querySelectorAll('#wa-lista label[data-aid]').forEach(l => {
     waSetItem(l, pendIds.has(l.dataset.aid));
   });
