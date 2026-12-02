@@ -553,7 +553,12 @@
   .grav-item.grav-arrastando { opacity:.35; }
   .grav-item.grav-alvo-cima { box-shadow: inset 0 2px 0 var(--accent); }
   .grav-item.grav-alvo-baixo { box-shadow: inset 0 -2px 0 var(--accent); }
-  .grav-grupo.grav-alvo-grupo { outline:2px dashed var(--accent); outline-offset:2px; border-radius:6px; }
+  .grav-grupo.grav-alvo-grupo, .grav-sec.grav-alvo-grupo { outline:2px dashed var(--accent); outline-offset:2px; border-radius:6px; }
+  .grav-sec.grav-arrastando, .grav-grupo.grav-arrastando { opacity:.35; }
+  .grav-sec.grav-alvo-cima, .grav-grupo.grav-alvo-cima { box-shadow: 0 -3px 0 var(--accent); }
+  .grav-sec.grav-alvo-baixo, .grav-grupo.grav-alvo-baixo { box-shadow: 0 3px 0 var(--accent); }
+  .grav-cab { cursor:pointer; -webkit-tap-highlight-color:transparent; user-select:none; -webkit-user-select:none; }
+  .grav-seta { display:inline-block; width:14px; color:var(--text3); font-size:12px; }
   body.grav-arrastando-on, body.grav-arrastando-on * { cursor:grabbing !important; user-select:none; -webkit-user-select:none; }
 
   /* ── ASSISTENTE ── */
@@ -2472,6 +2477,24 @@ const _gravId = n => n.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().re
 const _gravNorm = t => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const _gravEsc = t => String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const _gravS = id => gravState.status[id]?.s || 0;
+// Recolher/expandir: só visual, guardado neste aparelho. Chave pelo título (não muda ao arrastar)
+let gravRecolhido = (() => { try { return JSON.parse(localStorage.getItem('gestor_grav_recolhido')) || {}; } catch(e) { return {}; } })();
+const _gravChaveSec = sec => 's:' + sec.t;
+const _gravChaveGrp = g => 'g:' + g.t;
+function _gravRecSalvar() { try { localStorage.setItem('gestor_grav_recolhido', JSON.stringify(gravRecolhido)); } catch(e) {} }
+function gravToggleRecolher(chave, ev) {
+  if (ev && (ev.target.closest('.grav-handle') || Date.now() - (window._gravArrastoFim || 0) < 300)) return;
+  if (gravRecolhido[chave]) delete gravRecolhido[chave]; else gravRecolhido[chave] = 1;
+  _gravRecSalvar(); _renderGravTopo(); _renderGravLista();
+}
+function _gravAlgumAberto() {
+  return _gravLista().some(sec => !gravRecolhido[_gravChaveSec(sec)] || sec.g.some(g => !gravRecolhido[_gravChaveGrp(g)]));
+}
+function gravRecolherTudo() {
+  if (_gravAlgumAberto()) _gravLista().forEach(sec => { gravRecolhido[_gravChaveSec(sec)] = 1; sec.g.forEach(g => { gravRecolhido[_gravChaveGrp(g)] = 1; }); });
+  else gravRecolhido = {};
+  _gravRecSalvar(); _renderGravTopo(); _renderGravLista();
+}
 
 async function loadGravacao() {
   try {
@@ -2535,9 +2558,10 @@ function _renderGravTopo() {
     </div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:14px">
       ${gravEditando ? '' : GRAV_FILTROS.map(f => `<button class="btn btn-sm ${gravFiltro === f.k ? 'btn-primary' : 'btn-ghost'}" onclick="setGravFiltro('${f.k}')">${f.label}</button>`).join('')}
-      ${isReadOnly() ? '' : `<button class="btn btn-sm ${gravEditando ? 'btn-primary' : 'btn-ghost'}" style="margin-left:auto" onclick="toggleGravEditar()">${gravEditando ? '✓ Concluir' : '✎ Editar lista'}</button>`}
+      <button class="btn btn-sm btn-ghost" style="margin-left:auto" onclick="gravRecolherTudo()">${_gravAlgumAberto() ? '▸ Recolher tudo' : '▾ Expandir tudo'}</button>
+      ${isReadOnly() ? '' : `<button class="btn btn-sm ${gravEditando ? 'btn-primary' : 'btn-ghost'}" onclick="toggleGravEditar()">${gravEditando ? '✓ Concluir' : '✎ Editar lista'}</button>`}
     </div>
-    ${gravEditando ? `<div style="font-size:12px;color:var(--text3);margin-top:10px">Arraste pelo ⠿ para mudar a ordem (vale entre grupos), ✕ para excluir e "+ Adicionar exercício" em cada grupo.${gravState.lista ? ` <a href="#" onclick="event.preventDefault();gravRestaurarLista()" style="color:var(--text3)">Voltar à lista original</a>` : ''}</div>` : ''}`;
+    ${gravEditando ? `<div style="font-size:12px;color:var(--text3);margin-top:10px">Arraste pelo ⠿ para mudar a ordem (exercícios, grupos e seções), ✕ para excluir e "+ Adicionar exercício" em cada grupo.${gravState.lista ? ` <a href="#" onclick="event.preventDefault();gravRestaurarLista()" style="color:var(--text3)">Voltar à lista original</a>` : ''}</div>` : ''}`;
 }
 
 function _renderGravLista() {
@@ -2546,17 +2570,21 @@ function _renderGravLista() {
   const q = _gravNorm(gravBusca.trim());
   const ro = isReadOnly();
   const visivel = it => gravEditando || (filtro.f(_gravS(_gravId(it.n))) && (!q || _gravNorm(it.n).includes(q)));
+  // com busca digitada, mostra tudo aberto (sem mudar o que ficou guardado)
+  const recolhido = chave => !q && !!gravRecolhido[chave];
+  const alcaBloco = (tipo, titulo) => ro ? '' : `<span class="grav-handle grav-handle-${tipo}" style="height:28px" title="Arrastar ${tipo === 'sec' ? 'a seção' : 'o grupo'}" aria-label="Arrastar ${_gravEsc(titulo)}">⠿</span>`;
   const html = _gravLista().map((sec, si) => {
     const grupos = sec.g.map((g, gi) => {
       const itens = g.i.filter(visivel);
       if (!itens.length && !gravEditando) return '';
       const c = _gravContagem(g.i);
+      const chG = _gravChaveGrp(g), fechadoG = recolhido(chG);
       return `<div class="grav-grupo" data-si="${si}" data-gi="${gi}" style="margin-top:14px">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;padding:0 2px 6px;border-bottom:1px solid var(--border)">
-          <div style="font-size:12px;font-weight:600;color:var(--text);letter-spacing:.5px">${_gravEsc(g.t)}</div>
-          <div style="font-size:11px;color:var(--text3)">${c.noApp}/${c.total} no MFit</div>
+        <div class="grav-cab" onclick="gravToggleRecolher('${_gravEsc(chG).replace(/'/g, "\\'")}', event)" role="button" aria-expanded="${!fechadoG}" style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:0 2px 6px;border-bottom:1px solid var(--border)">
+          <div style="display:flex;align-items:center;gap:4px;min-width:0">${alcaBloco('grp', g.t)}<span class="grav-seta">${fechadoG ? '▸' : '▾'}</span><span style="font-size:12px;font-weight:600;color:var(--text);letter-spacing:.5px">${_gravEsc(g.t)}</span></div>
+          <div style="font-size:11px;color:var(--text3);white-space:nowrap">${c.noApp}/${c.total} no MFit</div>
         </div>
-        ${itens.map(it => {
+        ${fechadoG ? '' : itens.map(it => {
           const id = _gravId(it.n), s = _gravS(id), ii = g.i.indexOf(it);
           const pos = `class="grav-item" data-si="${si}" data-gi="${gi}" data-ii="${ii}"`;
           const alca = ro ? '' : `<span class="grav-handle" title="Arrastar para reordenar" aria-hidden="true">⠿</span>`;
@@ -2585,18 +2613,19 @@ function _renderGravLista() {
             </div>
           </div>`;
         }).join('')}
-        ${gravEditando ? `<button class="btn btn-ghost btn-sm" style="margin-top:8px" onclick="gravAdicionar(${si},${gi})">+ Adicionar exercício</button>` : ''}
+        ${gravEditando && !fechadoG ? `<button class="btn btn-ghost btn-sm" style="margin-top:8px" onclick="gravAdicionar(${si},${gi})">+ Adicionar exercício</button>` : ''}
       </div>`;
     }).join('');
     if (!grupos) return '';
     const c = _gravContagem(sec.g.flatMap(g => g.i));
-    return `<div class="table-card" style="padding:16px 18px;margin-bottom:14px">
-      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px">
-        <div style="font-family:'Bebas Neue';font-size:22px;letter-spacing:1.5px;color:var(--text)">${_gravEsc(sec.t)}</div>
+    const chS = _gravChaveSec(sec), fechadoS = recolhido(chS);
+    return `<div class="table-card grav-sec" data-si="${si}" style="padding:16px 18px;margin-bottom:14px">
+      <div class="grav-cab" onclick="gravToggleRecolher('${_gravEsc(chS).replace(/'/g, "\\'")}', event)" role="button" aria-expanded="${!fechadoS}" style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+        <div style="display:flex;align-items:center;gap:4px;min-width:0">${alcaBloco('sec', sec.t)}<span class="grav-seta" style="font-size:14px">${fechadoS ? '▸' : '▾'}</span><span style="font-family:'Bebas Neue';font-size:22px;letter-spacing:1.5px;color:var(--text)">${_gravEsc(sec.t)}</span></div>
         <div style="font-size:12px;color:var(--text2);white-space:nowrap">${c.noApp}/${c.total} no MFit</div>
       </div>
-      <div style="font-size:12px;color:var(--text3);margin-top:2px">${_gravEsc(sec.d)}</div>
-      ${grupos}
+      ${fechadoS ? '' : `<div style="font-size:12px;color:var(--text3);margin-top:2px">${_gravEsc(sec.d || '')}</div>
+      ${grupos}`}
     </div>`;
   }).join('');
   el.innerHTML = html || `<div class="table-card" style="padding:18px;font-size:13px;color:var(--text2);text-align:center">Nenhum exercício neste filtro.</div>`;
@@ -2629,15 +2658,20 @@ function _gravArrastoInit() {
     clearInterval(rolarTimer); rolarTimer = null;
     d.row.classList.remove('grav-arrastando'); document.body.classList.remove('grav-arrastando-on');
     _gravLimparMarcas();
-    if (!cancelar && d.alvo) gravMoverPara(d.de, d.alvo);
+    window._gravArrastoFim = Date.now();
+    if (cancelar || !d.alvo) return;
+    if (d.tipo === 'sec') gravMoverSecao(d.de.si, d.alvo.si);
+    else if (d.tipo === 'grp') gravMoverGrupo(d.de, d.alvo);
+    else gravMoverPara(d.de, d.alvo);
   };
   lista.addEventListener('pointerdown', e => {
     const h = e.target.closest('.grav-handle');
     if (!h || isReadOnly() || (e.pointerType === 'mouse' && e.button !== 0)) return;
     e.preventDefault();
-    const row = h.closest('.grav-item');
+    const tipo = h.classList.contains('grav-handle-sec') ? 'sec' : h.classList.contains('grav-handle-grp') ? 'grp' : 'item';
+    const row = h.closest(tipo === 'sec' ? '.grav-sec' : tipo === 'grp' ? '.grav-grupo' : '.grav-item');
     try { h.setPointerCapture(e.pointerId); } catch {}
-    _gravDrag = { row, pid: e.pointerId, de: { si: +row.dataset.si, gi: +row.dataset.gi, ii: +row.dataset.ii }, alvo: null };
+    _gravDrag = { tipo, row, pid: e.pointerId, de: { si: +row.dataset.si, gi: +row.dataset.gi, ii: +row.dataset.ii }, alvo: null };
     row.classList.add('grav-arrastando'); document.body.classList.add('grav-arrastando-on');
   });
   lista.addEventListener('pointermove', e => {
@@ -2650,6 +2684,21 @@ function _gravArrastoInit() {
     if (!rolar && rolarTimer) { clearInterval(rolarTimer); rolarTimer = null; }
     _gravLimparMarcas();
     const sob = document.elementFromPoint(e.clientX, e.clientY);
+    const meio = el => { const b = el.getBoundingClientRect(); return e.clientY > b.top + b.height / 2; };
+    if (_gravDrag.tipo === 'sec') {
+      const sec = sob?.closest('.grav-sec');
+      if (sec && sec !== _gravDrag.row) { const dep = meio(sec); sec.classList.add(dep ? 'grav-alvo-baixo' : 'grav-alvo-cima'); _gravDrag.alvo = { si: +sec.dataset.si + (dep ? 1 : 0) }; }
+      else _gravDrag.alvo = null;
+      return;
+    }
+    if (_gravDrag.tipo === 'grp') {
+      const grp = sob?.closest('.grav-grupo');
+      if (grp && grp !== _gravDrag.row) { const dep = meio(grp); grp.classList.add(dep ? 'grav-alvo-baixo' : 'grav-alvo-cima'); _gravDrag.alvo = { si: +grp.dataset.si, gi: +grp.dataset.gi + (dep ? 1 : 0) }; return; }
+      const sec = !grp && sob?.closest('.grav-sec');
+      if (sec) { sec.classList.add('grav-alvo-grupo'); _gravDrag.alvo = { si: +sec.dataset.si, gi: Infinity }; return; }
+      if (!grp) _gravDrag.alvo = null;
+      return;
+    }
     const item = sob?.closest('.grav-item');
     if (item && item !== _gravDrag.row) {
       const b = item.getBoundingClientRect(), depois = e.clientY > b.top + b.height / 2;
@@ -2677,6 +2726,31 @@ function gravMoverPara(de, para) {
   if (origem === destino && pos === de.ii) return;
   const [it] = origem.splice(de.ii, 1);
   destino.splice(pos, 0, it);
+  _gravSalvarLista();
+}
+// Seção inteira: de → posição `para` (antes da remoção)
+function gravMoverSecao(de, para) {
+  if (guardReadOnly()) return;
+  const L = _gravEditavel();
+  if (!L[de]) return;
+  let pos = Math.min(para, L.length);
+  if (de < pos) pos--;
+  if (pos === de) return;
+  const [sec] = L.splice(de, 1);
+  L.splice(pos, 0, sec);
+  _gravSalvarLista();
+}
+// Grupo: reordena na seção ou leva para outra seção
+function gravMoverGrupo(de, para) {
+  if (guardReadOnly()) return;
+  const L = _gravEditavel();
+  const origem = L[de.si]?.g, destino = L[para.si]?.g;
+  if (!origem || !destino || !origem[de.gi]) return;
+  let pos = Math.min(para.gi, destino.length);
+  if (origem === destino && de.gi < pos) pos--;
+  if (origem === destino && pos === de.gi) return;
+  const [g] = origem.splice(de.gi, 1);
+  destino.splice(pos, 0, g);
   _gravSalvarLista();
 }
 function gravExcluir(si, gi, ii) {
@@ -2734,7 +2808,7 @@ async function renderGravacao() {
     <details class="table-card" style="padding:14px 18px;margin-bottom:14px">
       <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--text)">Dicas para gravar mais rápido</summary>
       ${GRAV_DICAS.map(([t, d]) => `<div style="margin-top:10px;font-size:13px;color:var(--text2)"><strong style="color:var(--text)">${t}.</strong> ${d}</div>`).join('')}
-      <div style="margin-top:12px;font-size:12px;color:var(--text3)">Toque em 🎥 quando gravar, ✂️ quando editar, ▶️ quando subir no YouTube e 📲 quando estiver no MFit. Tocar de novo na etapa atual volta uma. Arraste pelo ⠿ para mudar a ordem.</div>
+      <div style="margin-top:12px;font-size:12px;color:var(--text3)">Toque em 🎥 quando gravar, ✂️ quando editar, ▶️ quando subir no YouTube e 📲 quando estiver no MFit. Tocar de novo na etapa atual volta uma. Toque no título de uma seção ou grupo para recolher ou abrir. Arraste pelo ⠿ para mudar a ordem de exercícios, grupos e seções.</div>
     </details>
     <input type="search" placeholder="Buscar exercício…" value="${_gravEsc(gravBusca)}" oninput="setGravBusca(this.value)"
       style="width:100%;margin-bottom:14px;padding:11px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:14px;box-sizing:border-box">
