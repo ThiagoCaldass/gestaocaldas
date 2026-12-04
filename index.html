@@ -4169,10 +4169,12 @@ function _buildFluxoDataEmp() {
   }
   if (!md.contaEmp) md.contaEmp = { saidas: [], retiradas: [] };
   const caliCalc = calcValoresCali(md.calistenia || []);
+  // pagamento previsto pela data de cobrança (presencial: acerto estimado); previsto para depois do mês fica de fora
   const allAlunos = [
-    ...caliCalc.filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp')),
-    ...[...(md.personal?.online||[]), ...(md.personal?.presencial||[])].filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp'))
-  ];
+    ...caliCalc.map(a => ({ ...a, _tipoCob: 'calistenia' })).filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp')),
+    ...(md.personal?.online||[]).map(a => ({ ...a, _tipoCob: 'online' })).filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp')),
+    ...(md.personal?.presencial||[]).map(a => ({ ...a, _tipoCob: 'presencial' })).filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp')),
+  ].map(a => ({ ...a, _prev: a.pago ? null : cobDiaPrevisto(a, a._tipoCob, ano, mes) })).filter(a => !a._prev?.depois);
   const expGanhos  = allAlunos.reduce((s,a) => s + (a.valorFinal||a.valor||0), 0);
   const expGastos  = (md.contaEmp.saidas||[]).reduce((s,x)=>s+(x.valor||0),0)
                    + (md.contaEmp.retiradas||[]).reduce((s,x)=>s+(x.valor||0),0);
@@ -4187,7 +4189,7 @@ function _buildFluxoDataEmp() {
   allAlunos.forEach(a => {
     let dia;
     if (a.pago && a.tsPago) { dia = tsDay(a.tsPago) || 1; }
-    else { const d = parseDia(a.diaAcerto) || 1; dia = (todayDay && d < todayDay) ? todayDay : d; }
+    else { const d = a._prev?.dia || parseDia(a.diaAcerto) || 1; dia = (todayDay && d < todayDay) ? todayDay : d; }
     addEv(entradas, dia, a.nome, a.valorFinal||a.valor||0, a.pago);
   });
   (md.contaEmp.saidas||[]).forEach(s => {
@@ -4293,10 +4295,12 @@ function _buildFluxoDataConsolidado() {
   if (!md.contaEmp) md.contaEmp = { saidas: [], retiradas: [] };
   const CATS_ESPELHO = ['calistenia','personal','personal_online','personal_presencial'];
   const caliCalc = calcValoresCali(md.calistenia || []);
+  // pagamento previsto pela data de cobrança (presencial: acerto estimado); previsto para depois do mês fica de fora
   const allAlunos = [
-    ...caliCalc.filter(a => !a.pausado),
-    ...[...(md.personal?.online||[]), ...(md.personal?.presencial||[])].filter(a => !a.pausado)
-  ];
+    ...caliCalc.map(a => ({ ...a, _tipoCob: 'calistenia' })).filter(a => !a.pausado),
+    ...(md.personal?.online||[]).map(a => ({ ...a, _tipoCob: 'online' })).filter(a => !a.pausado),
+    ...(md.personal?.presencial||[]).map(a => ({ ...a, _tipoCob: 'presencial' })).filter(a => !a.pausado),
+  ].map(a => ({ ...a, _prev: a.pago ? null : cobDiaPrevisto(a, a._tipoCob, ano, mes) })).filter(a => !a._prev?.depois);
   const expGanhos = allAlunos.reduce((s,a) => s + (a.valorFinal||a.valor||0), 0)
     + (md.balanco?.ganhos||[]).filter(g => !CATS_ESPELHO.includes((g.categoria||'avulso').toLowerCase()) && g.categoria !== 'retirada_emp').reduce((s,g) => s + (g.valor||0), 0);
   const expGastos = (md.contaEmp.saidas||[]).reduce((s,x) => s + (x.valor||0), 0)
@@ -4312,7 +4316,7 @@ function _buildFluxoDataConsolidado() {
   allAlunos.forEach(a => {
     let dia;
     if (a.pago && a.tsPago) { dia = tsDay(a.tsPago) || 1; }
-    else { const d = parseDia(a.diaAcerto) || 1; dia = (todayDay && d < todayDay) ? todayDay : d; }
+    else { const d = a._prev?.dia || parseDia(a.diaAcerto) || 1; dia = (todayDay && d < todayDay) ? todayDay : d; }
     addEv(entradas, dia, a.nome, a.valorFinal||a.valor||0, a.pago);
   });
   (md.balanco?.ganhos||[]).filter(g => !CATS_ESPELHO.includes((g.categoria||'avulso').toLowerCase()) && g.categoria !== 'retirada_emp').forEach(g => {
