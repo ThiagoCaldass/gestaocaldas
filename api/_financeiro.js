@@ -109,7 +109,10 @@ export function aplicarFin(acao, md, args, hoje) {
       a.aulasDatas = a.aulasDatas || [];
       if (a.aulasDatas.includes(dia)) throw new ErroEscrita(`${a.nome} já tem presença em ${dia}`);
       a.aulasDatas.push(dia);
-      return `Presença de ${a.nome} em ${dia} (${a.aulasDatas.length} aulas no mês)`;
+      const est = Cob.estimativaPacote(a, 'presencial', hoje);
+      const pac = !est ? '' : est.restantes === 0 ? '; foi a última aula do pacote, hora do acerto'
+        : `; faltam ${est.restantes} aula${est.restantes === 1 ? '' : 's'} do pacote${est.fim ? ` (acerto estimado ${est.fim})` : ''}`;
+      return `Presença de ${a.nome} em ${dia} (${a.aulasDatas.length} aulas no mês)${pac}`;
     }
     case 'fin_novo_aluno': {
       const valor = valorOk(args.valor), tipo = args.tipo;

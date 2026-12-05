@@ -2,6 +2,9 @@
  * Gestor Caldas — Atalhos do iPhone / Siri (sem IA, sem custo de API).
  * O Atalho faz as perguntas (menus e ditado) e manda o comando pronto.
  *
+ * DESATIVADO por enquanto (ATALHO_ATIVO = false): responde 503 sem ler nem gravar nada.
+ * Presença e gasto ficam pelo conector MCP (fin_presenca, fin_registrar_gasto).
+ *
  * Chave: Authorization: Bearer <ATALHO_CHAVE>  (ou ?chave=)
  *
  * GET  /api/atalho?lista=presenciais|pendentes|gastos   → uma opção por linha (texto), para "Escolher da lista"
@@ -19,6 +22,8 @@ import { aplicarFin } from './_financeiro.js';
 import '../lib/cobranca.js';
 
 const Cob = globalThis.Cob;
+/** Liga/desliga o endpoint inteiro. Para reativar, troque para true e publique. */
+export const ATALHO_ATIVO = false;
 const U = () => process.env.SUPABASE_URL, K = () => process.env.SUPABASE_KEY;
 const brl = n => `${Number(n).toFixed(2).replace('.', ',').replace(/,00$/, '')} reais`;
 const sem = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -112,6 +117,7 @@ async function avisarTelegram(texto) {
 
 export default async function handler(req, res) {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  if (!ATALHO_ATIVO) return res.status(503).send('Atalho do Gestor está desativado.');
   if (!chaveValida(req)) return res.status(401).send('Chave do atalho inválida');
   const hoje = hojeBR(), key = monthKey();
   try {
