@@ -7080,7 +7080,7 @@ function saveValorPersonal(id, isPres) {
   if (!a) return;
   const _valorDigitado = parseFloat(document.getElementById('mValEdit').value)||0;
   const _valorAntes = a.valor;
-  cobSalvarCamposPlano(a, isPres ? 'presencial' : 'online');
+  if (cobSalvarCamposPlano(a, isPres ? 'presencial' : 'online') === false) return;
   // o valor deste mês digitado manda, a não ser que não tenha mudado (aí vale o cálculo do plano)
   if (_valorDigitado !== (_valorAntes||0)) a.valor = _valorDigitado;
   const proxEditVal = document.getElementById('mProxEdit')?.value;
