@@ -58,13 +58,9 @@ export function situacaoCobranca(md, { hoje, mes, dias = 7, mdAnterior = null })
   }
   atrasados.sort((x, y) => y.dias_atraso - x.dias_atraso);
   vencem.sort((x, y) => x.dias_para_vencer - y.dias_para_vencer);
-  const abertoAnterior = mdAnterior ? linhasDe(mdAnterior)
-    .filter(({ a, tipo }) => !a.pago && !a.pausado && !Cob.semCobranca(a) && valorDe(a, tipo) > 0)
-    .map(({ a, tipo }) => ({ aluno: a.nome, modalidade: tipo, valor: r2(valorDe(a, tipo)) })) : [];
   return {
     hoje, mes,
     atrasados, vencem_em_ate_dias: dias, vencem,
-    em_aberto_mes_anterior: abertoAnterior,
     pausas_para_retomar: pausasVencidas,
     dados_incompletos: incompletos,
     totais: { previsto_mes: r2(previsto), recebido_mes: r2(recebido), atrasado: r2(atrasados.reduce((s, x) => s + x.valor, 0)), vence_no_periodo: r2(vencem.reduce((s, x) => s + x.valor, 0)) },
@@ -166,7 +162,7 @@ const leitura = { readOnlyHint: true, destructiveHint: false, idempotentHint: tr
 
 export const COB_TOOLS = [
   { name: 'proximas_cobrancas', title: 'Próximas cobranças e atrasados',
-    description: 'Quem cobrar: "atrasados" (passou da data sem baixa, com dias de atraso), "vencem" (vencem até "dias" dias, padrão 7), "em_aberto_mes_anterior" (ficou sem pagar no mês passado), "pausas_para_retomar" (a volta prevista chegou) e "dados_incompletos" (sem plano, valor ou data). Cada aluno vem com valor, vencimento e telefone. Quem está dentro do plano (trimestral etc.), parceria, cortesia ou pausado não aparece como pendente. Use no resumo diário.',
+    description: 'Quem cobrar: "atrasados" (passou da data sem baixa, com dias de atraso), "vencem" (vencem até "dias" dias, padrão 7), "pausas_para_retomar" (a volta prevista chegou) e "dados_incompletos" (sem plano, valor ou data). Cada aluno vem com valor, vencimento e telefone. Quem está dentro do plano (trimestral etc.), parceria, cortesia ou pausado não aparece como pendente. Use no resumo diário.',
     inputSchema: P({ dias: { type: 'integer', minimum: 0, maximum: 31, description: 'Janela de vencimento em dias (padrão 7)' }, mes }), annotations: leitura },
   { name: 'historico_aluno', title: 'Histórico do aluno',
     description: 'Ficha de cobrança de um aluno: plano, valor do plano, próxima cobrança, último pagamento, conta padrão, pausa, treino, outras modalidades da mesma pessoa e o histórico mês a mês (valor, pago em, conta).',

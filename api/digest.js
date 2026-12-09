@@ -78,14 +78,6 @@ export function buildDigest(md, lembretes = [], pedidos = [], opts = {}) {
     }
     lines.push('');
   }
-  if (cob.em_aberto_mes_anterior.length) {
-    lines.push(`📌 *Em aberto no mês passado (${cob.em_aberto_mes_anterior.length})*`);
-    for (const x of cob.em_aberto_mes_anterior) {
-      lines.push(`  • ${semMd(x.aluno)} — ${money(x.valor)}`);
-      tasks.push({ title: `Conferir pagamento de ${x.aluno} (mês passado)`, notes: `${nomeMod[x.modalidade]} • ${money(x.valor)}`, category: 'cobranca' });
-    }
-    lines.push('');
-  }
   if (cob.pausas_para_retomar.length) {
     lines.push(`▶️ *Pausa terminou (${cob.pausas_para_retomar.length})*`);
     for (const x of cob.pausas_para_retomar) {
