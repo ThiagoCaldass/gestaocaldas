@@ -8181,9 +8181,9 @@ function renderContaEmpresarial(md) {
   const saldoIniManual = _empTemManual(md);
   const totalEntradas = saldoIni + empCali + empOnline + empPres;
   // Previsto: alunos ativos que ainda não pagaram (ou pagaram para emp) — mesma lógica do fluxo
-  const expCali  = caliCalcEmp.filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp')).reduce((s,a) => s + (a.valorFinal||0), 0);
-  const expOnline= (md.personal?.online||[]).filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp')).reduce((s,a) => s + (a.valor||0), 0);
-  const expPres  = (md.personal?.presencial||[]).filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp')).reduce((s,a) => s + (a.valor||0), 0);
+  const expCali  = caliCalcEmp.filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp') && !cobAcertaDepois(a, 'calistenia')).reduce((s,a) => s + (a.valorFinal||0), 0);
+  const expOnline= (md.personal?.online||[]).filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp') && !cobAcertaDepois(a, 'online')).reduce((s,a) => s + (a.valor||0), 0);
+  const expPres  = (md.personal?.presencial||[]).filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp') && !cobAcertaDepois(a, 'presencial')).reduce((s,a) => s + (a.valor||0), 0);
   const totalEntradasExp = saldoIni + expCali + expOnline + expPres;
   const totalEntradasPrev = totalEntradasExp - totalEntradas;
   const totalSaidasPagas = md.contaEmp.saidas.filter(x=>x.pago).reduce((s,x) => s + (x.valor||0), 0);
@@ -11769,7 +11769,9 @@ renderDashboard = (function(_orig) {
     const empSaldo     = empSaldoIni + empTotalEnt - empTotalSai - empTotalRet;
     if (!md.cartao.emp) md.cartao.emp = { fechamento:null, parceladas:[], avista:[], assinaturas:[] };
     const empCartaoT   = [...md.cartao.emp.parceladas, ...md.cartao.emp.avista, ...md.cartao.emp.assinaturas.filter(a=>!a.pausada)].reduce((s,x) => s + (x.valor||0), 0);
-    const expEmpEnt    = empAllAlunos.filter(a => !a.pausado && (!a.pago || a.contaPgto === 'emp')).reduce((s,a) => s + (a.valorFinal||a.valor||0), 0);
+    const _expEmpOk    = tipo => a => !a.pausado && (!a.pago || a.contaPgto === 'emp') && !cobAcertaDepois(a, tipo);
+    const expEmpEnt    = [...caliCalcEmp.filter(_expEmpOk('calistenia')), ...(md.personal?.online||[]).filter(_expEmpOk('online')), ...(md.personal?.presencial||[]).filter(_expEmpOk('presencial'))]
+      .reduce((s,a) => s + (a.valorFinal||a.valor||0), 0);
     const expEmpSai    = (md.contaEmp.saidas||[]).reduce((s,x) => s + (x.valor||0), 0);
     const expEmpSaldoBase = empSaldoIni + expEmpEnt - expEmpSai - empTotalRet;
     // Retirada prevista: o que faltar para fechar as contas pessoais sai da conta empresarial
