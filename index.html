@@ -8818,6 +8818,12 @@ function editCC(bank, type, id) {
     </div>`);
 }
 
+/** Lê os selects "Mês" e "Ano" de "Até quando" (ids <prefixo>-m e <prefixo>-y) → "YYYY-MM", ou null se faltar um deles */
+function getAteQuando(prefixo) {
+  const m = document.getElementById(prefixo + '-m')?.value, y = document.getElementById(prefixo + '-y')?.value;
+  return m && y ? `${y}-${m}` : null;
+}
+
 function saveEditCC(bank, type, id) {
   if(!validateRequired('mT','Título')) return;
   if(!validateNumber('mV','Valor',0.01)) return;
@@ -8829,7 +8835,7 @@ function saveEditCC(bank, type, id) {
   item.categoria = (document.getElementById('mCat')?.value||'').trim();
   if (type==='parceladas') {
     item.parcelas = parseInt(document.getElementById('mP')?.value||'1')||item.parcelas;
-    item.ateQuando = getAteQuando('mA');
+    item.ateQuando = getAteQuando('mA') || item.ateQuando;
   }
   if (type==='assinaturas') {
     item.dia = (document.getElementById('mD')?.value||item.dia||'01').toString().padStart(2,'0');
