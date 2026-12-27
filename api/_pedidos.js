@@ -204,7 +204,7 @@ export function visao(p, hoje) {
   const dias = Math.max(0, Math.floor((Date.parse(hoje) - Date.parse(String(p.criado_em).slice(0, 10))) / 86400000));
   return {
     id: p.id, aluno: p.aluno || p.nome_contato || p.telefone, ...(p.aluno ? {} : { aluno_nao_encontrado_no_gestor: true, telefone: p.telefone }),
-    resumo: p.resumo, tipo: p.tipo, urgencia: p.urgencia, mensagem_original: p.mensagem_original,
+    ...(p.assunto ? { assunto: p.assunto } : {}), resumo: p.resumo, tipo: p.tipo, urgencia: p.urgencia, mensagem_original: p.mensagem_original,
     criado_em: p.criado_em, dias_esperando: dias, status: p.status, ...(p.concluido_em ? { concluido_em: p.concluido_em } : {}),
   };
 }
@@ -231,14 +231,17 @@ export const PEDIDOS_TOOLS = [
     }, additionalProperties: false },
     annotations: escrita },
   { name: 'pedidos_treino_criar', title: 'Registrar pedido de treino',
-    description: 'Registra à mão um pedido de mudança no treino (ex.: o aluno pediu pessoalmente). Confirme com o Thiago antes.',
+    description: 'Registra um pedido de mudança no treino. Recusa repetido: se já houver pedido aberto do mesmo aluno e assunto, ou se o assunto já foi marcado como feito e a mensagem é anterior ao "feito", responde ja_registrado e não grava. Para voltar com um assunto já feito é preciso informar "voltou_porque". Confirme com o Thiago antes.',
     inputSchema: { type: 'object', properties: {
       aluno: { type: 'string', description: 'Nome do aluno no Gestor' },
       resumo: { type: 'string', description: 'O que o aluno quer, numa frase' },
       tipo: { type: 'string', enum: TIPOS, description: 'Padrão: outro' },
       urgencia: { type: 'string', enum: URG, description: 'Padrão: media (dor/lesão vira alta)' },
       mensagem_original: { type: 'string', description: 'Opcional: o que o aluno disse' },
-    }, required: ['aluno', 'resumo'], additionalProperties: false },
+      assunto: { type: 'string', description: 'Assunto em 1 a 3 palavras, sempre a parte do corpo, o exercício ou o tema (ex.: "joelho", "supino inclinado", "dias de treino"). É o que evita repetir pedidos' },
+      mensagem_em: { type: 'string', description: 'Quando o aluno mandou a mensagem mais recente do pedido, horário de Brasília, YYYY-MM-DDTHH:mm' },
+      voltou_porque: { type: 'string', description: 'Só para assunto já marcado como feito: o que o aluno disse de novo depois disso (pedido novo, dor que voltou ou piorou)' },
+    }, required: ['aluno', 'resumo', 'assunto'], additionalProperties: false },
     annotations: escrita },
   { name: 'pedidos_treino_desfazer', title: 'Desfazer última alteração nos pedidos',
     description: 'Desfaz a última alteração feita por pedidos_treino_concluir ou pedidos_treino_criar (não apaga pedidos que chegaram depois).',
@@ -247,12 +250,51 @@ export const PEDIDOS_TOOLS = [
 ];
 export const PEDIDOS_NOMES = new Set(PEDIDOS_TOOLS.map(t => t.name));
 
+// ── Repetidos: o mesmo assunto só volta se o aluno escrever algo novo depois do "feito" ──
+
+const VAZIAS = new Set('com sem para pra por que uma uns umas dos das nos nas dor dores doendo trocar troca treino treinos exercicio exercicios ajustar ajuste ainda mais menos muito quer pediu pede sobre aluno aluna'.split(' '));
+/** Palavras que identificam o assunto (sem acento e sem plural). "dor no joelho" → ["joelho"]. */
+function palavras(t) {
+  const todas = sem(t).split(/[^a-z0-9]+/).filter(w => w.length > 2).map(w => w.length > 4 ? w.replace(/s$/, '') : w);
+  const uteis = todas.filter(w => !VAZIAS.has(w));
+  return [...new Set(uteis.length ? uteis : todas)];
+}
+const igual = (x, y) => x === y || (Math.min(x.length, y.length) >= 5 && (x.startsWith(y) || y.startsWith(x)));   // pausa = pausar
+/** Mesmo assunto: todas as palavras do assunto de um aparecem no outro (pedidos antigos não têm "assunto": usa o resumo). */
+export function mesmoAssunto(p, { assunto, resumo }) {
+  const contem = (a, texto) => { const w = palavras(a), t = palavras(texto); return w.length > 0 && w.every(x => t.some(y => igual(x, y))); };
+  return contem(assunto, `${p.assunto || ''} ${p.resumo || ''}`) || (!!p.assunto && contem(p.assunto, `${assunto} ${resumo || ''}`));
+}
+
+/** "YYYY-MM-DDTHH:mm" de Brasília → ISO em UTC. Vazio → null. */
+function horaMensagem(v) {
+  if (!v) return null;
+  const m = String(v).match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2})?$/);
+  const t = m ? Date.parse(`${m[1]}T${m[2]}:00-03:00`) : NaN;
+  if (!Number.isFinite(t)) throw new ErroEscrita('"mensagem_em" deve ser YYYY-MM-DDTHH:mm (horário de Brasília)');
+  return new Date(t).toISOString();
+}
+const diaBR = iso => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
+
+/** Procura pedido igual do mesmo aluno. Retorna { repetido, motivo } | { reaberto: pedidoFeito } | {}. */
+export function checarRepetido(lista, { aluno, assunto, resumo, mensagemEm, voltouPorque }) {
+  const iguais = lista.filter(p => sem(p.aluno) === sem(aluno) && mesmoAssunto(p, { assunto, resumo }));
+  const aberto = iguais.find(p => p.status === 'aberto');
+  if (aberto) return { repetido: aberto, motivo: 'Já existe um pedido aberto deste assunto' };
+  const feito = iguais.filter(p => p.status === 'feito' && p.concluido_em).sort((a, b) => b.concluido_em.localeCompare(a.concluido_em))[0];
+  if (!feito) return {};
+  const dia = diaBR(feito.concluido_em);
+  if (mensagemEm && mensagemEm <= feito.concluido_em) return { repetido: feito, motivo: `Mensagem anterior ao "feito" de ${dia}: já resolvido` };
+  if (!voltouPorque) return { repetido: feito, motivo: `Assunto resolvido em ${dia}. Só registre de novo se depois disso o aluno fez um pedido novo ou a dor voltou/piorou, informando "voltou_porque"` };
+  return { reaberto: feito };
+}
+
 /** Lógica das ferramentas em memória (exportada para teste). Retorna { lista?, undo?, resposta }. */
 export function aplicarPedido(nome, lista, args, { hoje, agora, md }) {
   switch (nome) {
     case 'pedidos_treino_listar': {
       const st = args.status || 'aberto';
-      let l = st === 'todos' ? lista : st === 'aberto' ? abertos(lista) : lista.filter(p => p.status === 'feito').sort((a, b) => String(b.concluido_em).localeCompare(String(a.concluido_em)));
+      let l = st === 'todos' ? [...lista].sort((a, b) => String(b.criado_em).localeCompare(String(a.criado_em))) : st === 'aberto' ? abertos(lista) : lista.filter(p => p.status === 'feito').sort((a, b) => String(b.concluido_em).localeCompare(String(a.concluido_em)));
       if (args.aluno) { const q = sem(args.aluno); l = l.filter(p => sem(p.aluno || p.nome_contato).includes(q)); }
       return { resposta: { hoje, status: st, total: l.length, pedidos: l.slice(0, 100).map(p => visao(p, hoje)) } };
     }
@@ -281,10 +323,16 @@ export function aplicarPedido(nome, lista, args, { hoje, agora, md }) {
       if (tipo === 'dor_lesao') urgencia = 'alta';
       const a = acharAluno(md || {}, args.aluno);
       const modalidade = (md?.personal?.online || []).includes(a) ? 'online' : (md?.personal?.presencial || []).includes(a) ? 'presencial' : 'parceria';
+      const assunto = String(args.assunto || '').trim(), voltouPorque = String(args.voltou_porque || '').trim();
+      const mensagemEm = horaMensagem(args.mensagem_em);
+      const rep = assunto ? checarRepetido(lista, { aluno: a.nome, assunto, resumo: args.resumo, mensagemEm, voltouPorque }) : {};
+      if (rep.repetido) return { resposta: { ok: false, ja_registrado: true, mensagem: `Não registrei. ${rep.motivo}.`, pedido: visao(rep.repetido, hoje) } };
+      const resumo = (rep.reaberto ? `Já resolvido em ${diaBR(rep.reaberto.concluido_em)}, voltou: ${voltouPorque}. ` : '') + String(args.resumo).trim();
       const p = {
         id: uid(), aluno: a.nome, modalidade, nome_contato: null, telefone: so(a.telefone) || null, jid: null,
-        mensagem_original: String(args.mensagem_original || args.resumo).slice(0, 4000), resumo: String(args.resumo).trim(),
-        tipo, urgencia, criado_em: agora, ultima_mensagem_em: agora, status: 'aberto', concluido_em: null, origem: 'manual', msg_ids: [], hashes: [],
+        mensagem_original: String(args.mensagem_original || args.resumo).slice(0, 4000), resumo,
+        ...(assunto ? { assunto } : {}), ...(rep.reaberto ? { reaberto_de: rep.reaberto.id } : {}),
+        tipo, urgencia, criado_em: agora, ultima_mensagem_em: mensagemEm || agora, status: 'aberto', concluido_em: null, origem: 'manual', msg_ids: [], hashes: [],
       };
       lista.push(p);
       return { lista, undo: { acao: nome, antes: [], criados: [p.id] }, resposta: { ok: true, resumo: `Pedido registrado para ${a.nome}: ${p.resumo}`, pedido: visao(p, hoje) } };
